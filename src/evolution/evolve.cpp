@@ -27,6 +27,7 @@
 
 #include "Kokkos_MathematicalFunctions.hpp"
 #include "grace/data_structures/variable_indices.hh"
+#include "grace/data_structures/variable_properties.hh"
 #include "grace/data_structures/variables.hh"
 #include "grace/physics/grmhd_helpers.hh"
 #include "grace/utils/metric_utils.hh"
@@ -1714,6 +1715,47 @@ void compute_emfs(
     //**************************************************************************************************/
 }
 #endif
+#ifdef GRACE_ENABLE_RESISTIVE
+void compute_sqrtgF()
+{
+    using namespace Kokkos ;
+    DECLARE_GRID_EXTENTS ;
+
+    // Translate between edge_interp_2 directions and common x,y,z access order
+    constexpr int interp_dir[3] = {X_EDGE_INTERP_, Y_EDGE_INTERP_, Z_EDGE_INTERP_};
+
+    const auto& state   = grace::variable_list::get().getstate();
+    const auto& aux     = grace::variable_list::get().getaux();
+    emf_array_t& sqrtgF = grace::variable_list::get().getsqrtgFarray();
+
+    // Each cell at i,j,k calculates its lower three edges
+    // 2nd order FD stencil for physical cells will need gz edges, except for outermost gz  
+    auto compute_edges_range_policy =
+        MDRangePolicy<Rank<GRACE_NSPACEDIM+1>> (
+              {VEC(1,1,1),0}                        // inclusive
+            , {VEC(nx+2*ngz,ny+2*ngz,nz+2*ngz),nq}  // exclusive
+        ) ;
+    parallel_for( GRACE_EXECUTION_TAG("EVOL", "compute_SQRTGF_on_edges")
+                , compute_edges_range_policy
+                , KOKKOS_LAMBDA (VEC(int const& i, int const& j, int const& k), int const& q)
+    {
+        auto assign_sqrtgF = [](const metric_array_t &gdd, const std::array<double, 4>& Bu, const std::array<double, 3>& zvec_u){
+            double out[6];
+            compute_sqrtgF_from_aux(gdd, Bu, zvec_u, &out);
+            return std::to_array(out);
+        };
+
+        for (int idir : interp_dir) {
+            const metric_array_t gdd = compute_edge_metric(state, VEC(i,j,k), q, idir);
+            const std::array<double, 4> Bu = get_face_edge_4vec(aux, VEC(i,j,k), BX_, BY_, BZ_, q, idir);
+            const std::array<double, 3> zvec_u = get_face_edge_3vec(aux, VEC(i, j, k), ZVECX_, ZVECY_, ZVECZ_, q, idir);
+            const std::array<double, 6> sqrtgFtemp = assign_sqrtgF(gdd, Bu, zvec_u);
+            for (int c = 0; c < 6; c++) { sqrtgF(VEC(i,j,k), c+6*idir, q) = sqrtgFtemp[c]; }
+        }
+    });
+}
+
+#endif // GRACE_ENABLE_RESISTIVE
 template< typename eos_t >
 void add_fluxes_and_source_terms(
     double const t, double const dt, double const dtfact
@@ -1833,37 +1875,6 @@ void update_CT(
                 , KOKKOS_LAMBDA (VEC(int const& i, int const& j, int const& k), int const& q)
     {
 //#ifdef GRACE_ENABLE_RESISTIVE
-        auto assign_sqrtgF = [](const metric_array_t &gdd, const std::array<double, 4>& Bu, const std::array<double, 3>& zvec_u){
-            double out[6];
-            compute_sqrtgF(gdd, Bu, zvec_u, &out);
-            return std::to_array(out);
-        };
-
-        metric_array_t gdd_N = compute_edge_metric(state, VEC(i, j, k+1), q, Y_EDGE_INTERP_);
-        metric_array_t gdd_W = compute_edge_metric(state, VEC(i, j, k), q, Z_EDGE_INTERP_);
-        metric_array_t gdd_S = compute_edge_metric(state, VEC(i, j, k), q, Y_EDGE_INTERP_);
-        metric_array_t gdd_E = compute_edge_metric(state, VEC(i, j+1, k), q, Z_EDGE_INTERP_);
-
-        const auto Bu_N = get_face_edge_4vec(aux, VEC(i, j, k+1), BX_, BY_, BZ_, q, Y_EDGE_INTERP_);
-        const auto Bu_W = get_face_edge_4vec(aux, VEC(i, j, k), BX_, BY_, BZ_, q, Z_EDGE_INTERP_);
-        const auto Bu_S = get_face_edge_4vec(aux, VEC(i, j, k), BX_, BY_, BZ_, q, Y_EDGE_INTERP_);
-        const auto Bu_E = get_face_edge_4vec(aux, VEC(i, j+1, k), BX_, BY_, BZ_, q, Z_EDGE_INTERP_);
-        
-        const auto zvec_u_N = get_face_edge_3vec(aux, VEC(i, j, k+1), ZVECX_, ZVECY_, ZVECZ_, q, Y_EDGE_INTERP_);
-        const auto zvec_u_W = get_face_edge_3vec(aux, VEC(i, j, k), ZVECX_, ZVECY_, ZVECZ_, q, Z_EDGE_INTERP_);
-        const auto zvec_u_S = get_face_edge_3vec(aux, VEC(i, j, k), ZVECX_, ZVECY_, ZVECZ_, q, Y_EDGE_INTERP_);
-        const auto zvec_u_E = get_face_edge_3vec(aux, VEC(i, j+1, k), ZVECX_, ZVECY_, ZVECZ_, q, Z_EDGE_INTERP_);
- 
-        const auto sqrtgF_N = assign_sqrtgF(gdd_N, Bu_N, zvec_u_N);
-        const auto sqrtgF_W = assign_sqrtgF(gdd_W, Bu_W, zvec_u_W);
-        const auto sqrtgF_S = assign_sqrtgF(gdd_S, Bu_S, zvec_u_S);
-        const auto sqrtgF_E = assign_sqrtgF(gdd_E, Bu_E, zvec_u_E);
-
-        const double sqrtg_N = gdd_N.sqrtg();
-        const double sqrtg_W = gdd_W.sqrtg();
-        const double sqrtg_S = gdd_S.sqrtg();
-        const double sqrtg_E = gdd_E.sqrtg();
-
         // resistive_get_divF(double sqrtg, const double *dsqrtgF_dx, double (*divF)[4])
 //#endif //GRACE_ENABLE_RESISTIVE
 
@@ -2230,6 +2241,10 @@ void advance_substep( double const t, double const dt, double const dtfact
     auto emf_context = reflux_fill_emf_buffers() ;
     //**************************************************************************************************/
     reflux_correct_fluxes(flux_context) ;
+    //**************************************************************************************************/
+#ifdef GRACE_ENABLE_RESISTIVE
+    compute_sqrtgF();
+#endif
     //**************************************************************************************************/
     // Mass-conservation diagnostic: integrate the DENS face flux over the
     // outer (non-periodic) domain boundary using the SAME (corrected) flux

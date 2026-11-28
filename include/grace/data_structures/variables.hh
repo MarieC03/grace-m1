@@ -181,6 +181,16 @@ public:
      */
     GRACE_ALWAYS_INLINE emf_array_t&
     getemfarray() { return _emf ; }
+    #ifdef GRACE_ENABLE_RESISTIVE
+    //*****************************************************************************************************
+    /**
+     * @brief Get the sqrtgF array 
+     * 
+     * @return The sqrtgF array, used in FD stencils for the E1 REGIME correction term.
+     */
+    GRACE_ALWAYS_INLINE emf_array_t&
+    getsqrtgFarray() { return _sqrtgF ; }
+    #endif
     //*****************************************************************************************************
     /**
      * @brief Get the FOFC flagged-cell index lists.
@@ -264,6 +274,10 @@ private:
     flux_array_t   _vbar              ; //!< Fluxes for time evolution.
     #endif 
     emf_array_t   _emf                  ; //!< EMF for time evolution of ideal MHD.
+    #ifdef GRACE_ENABLE_RESISTIVE
+    // The emf_array_t type can be reused for this, since both emf and sqrtgF live on edges.
+    emf_array_t _sqrtgF;
+    #endif
     Kokkos::View<int*****, grace::default_space> _fofc_face_tags ;     //!< Tag faces for fofc, atomically.
     Kokkos::View<int*****, grace::default_space> _fofc_edge_tags ;     //!< Tag edges for fofc, atomically.
     #if GRACE_METRIC_EVOL == GRACE_METRIC_EVOL_Z4

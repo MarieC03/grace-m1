@@ -167,7 +167,7 @@ get_face_edge_3vec(View const& view,
  * @brief Helper to get sqrtgF from state and aux provided quantities.
  * */
 GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE void
-compute_sqrtgF(const metric_array_t& gdd, const std::array<double, 4>& Bu, const std::array<double, 3>& zvec_u, double (*sqrtgF)[6]) {
+compute_sqrtgF_from_aux(const metric_array_t& gdd, const std::array<double, 4>& Bu, const std::array<double, 3>& zvec_u, double (*sqrtgF)[6]) {
         const std::array<double, 4> Bd = gdd.lower_4vec(Bu);
 
         const std::array<double, 3> zvec_d = gdd.lower(zvec_u);
