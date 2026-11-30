@@ -173,9 +173,9 @@ compute_sqrtgF_from_aux(const metric_array_t& gdd, const std::array<double, 4>& 
 
     const std::array<double, 3> zvec_d = gdd.lower(zvec_u);
 
-    const double W_inv = Kokkos::sqrt(gdd.square_vec(zvec_u) + 1);
+    const double W = Kokkos::sqrt(gdd.square_vec(zvec_u) + 1);
 
-    const double wd[4] = {gdd._alp, zvec_d[0] * W_inv, zvec_d[1] * W_inv, zvec_d[2] * W_inv};
+    const double wd[4] = {-gdd._alp, zvec_d[0] / W, zvec_d[1] / W, zvec_d[2] / W};
 
     resistive_get_sqrtgF(gdd._alp, Bd.data(), wd, sqrtgF);
 }
