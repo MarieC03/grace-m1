@@ -1783,14 +1783,13 @@ static void compute_sqrtgF(const var_array_t& state)
         for (int c = 0; c < 6; c++) { sqrtgF(VEC(i,j,k), c+12, q) = sqrtgFtemp[c]; }
     });
 }
-static void apply_resisitve_emf_correction() 
+static void apply_resisitve_emf_correction(const var_array_t& state) 
 {
     using namespace Kokkos;
     DECLARE_GRID_EXTENTS ;
 
     // Fetch vars
     emf_array_t& sqrtgF = grace::variable_list::get().getsqrtgFarray();
-    const auto& state   = grace::variable_list::get().getstate();
     const auto& idx     = grace::variable_list::get().getinvspacings() ;
     auto& emf           = grace::variable_list::get().getemfarray() ;
 
@@ -2311,7 +2310,7 @@ void advance_substep( double const t, double const dt, double const dtfact
 //#ifdef GRACE_ENABLE_RESISTIVE
     compute_sqrtgF(old_state);
     //**************************************************************************************************/
-    apply_resisitve_emf_correction();
+    apply_resisitve_emf_correction(old_state);
 //#endif
     //**************************************************************************************************/
     // Mass-conservation diagnostic: integrate the DENS face flux over the
