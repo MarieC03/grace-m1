@@ -202,7 +202,7 @@ compute_dsqrtgF_dx(const View& sqrtgF, VEC(const int& i, const int& j, const int
  * @brief Helper for apply_resistive_emf_correction
  * */
 template<typename View>
-GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE std::array<double, 3>
+GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE double
 compute_emf_correction_term(const var_array_t& state, const var_array_t& aux, 
             const View& sqrtgF, const resistive_params_t& res_params,
             const scalar_array_t<GRACE_NSPACEDIM>& idx,
@@ -254,7 +254,8 @@ compute_emf_correction_term(const var_array_t& state, const var_array_t& aux,
 
     const std::array<double, 3> corr_d = gdd.lower({E1u[1] * c, E1u[2] * c, E1u[3] * c});
 
-    return corr_d;
+    // emf correction only needs the idir component of corr_d so no need to return everything
+    return corr_d[idir];
 }
 
 }

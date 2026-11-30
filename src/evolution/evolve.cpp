@@ -1840,10 +1840,10 @@ static void apply_resistive_emf_correction(const var_array_t& state)
         constexpr int idir = 2; 
         constexpr int interp_dir[3] = {X_EDGE_INTERP_, Y_EDGE_INTERP_, Z_EDGE_INTERP_};
 
-        const std::array<double, 3> corr = compute_emf_correction_term(state, aux, sqrtgF, res_params, idx, VEC(i,j,k), q, idir);
+        const double corr = compute_emf_correction_term(state, aux, sqrtgF, res_params, idx, VEC(i,j,k), q, idir);
 
         // Apply correction to lower idir edge
-        emf(VEC(i,j,k), idir, q) += corr[idir];
+        emf(VEC(i,j,k), idir, q) += corr;
     });
 }
 #endif // GRACE_ENABLE_RESISTIVE
