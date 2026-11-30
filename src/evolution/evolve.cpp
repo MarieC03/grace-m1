@@ -1788,50 +1788,80 @@ static void apply_resisitve_emf_correction(const var_array_t& state)
     using namespace Kokkos;
     DECLARE_GRID_EXTENTS ;
 
-    // Fetch vars
-    emf_array_t& sqrtgF = grace::variable_list::get().getsqrtgFarray();
-    const auto& idx     = grace::variable_list::get().getinvspacings() ;
-    auto& emf           = grace::variable_list::get().getemfarray() ;
+    resistive_params_t res_params   = get_resistive_params();
+    const emf_array_t& sqrtgF       = grace::variable_list::get().getsqrtgFarray();
+    const auto& aux                 = grace::variable_list::get().getaux();
+    const auto& idx                 = grace::variable_list::get().getinvspacings() ;
+    auto& emf                       = grace::variable_list::get().getemfarray() ;
 
-    // Each cell at i,j,k calculates its lower three edges 
-    auto compute_edges_range_policy =
+    auto emf_policy_x =
+    MDRangePolicy<Rank<GRACE_NSPACEDIM+1>> (
+            {VEC(ngz,ngz,ngz),0}
+        , {VEC(nx+ngz,ny+ngz+1,nz+ngz+1),nq}
+    ) ;
+    auto emf_policy_y =
         MDRangePolicy<Rank<GRACE_NSPACEDIM+1>> (
-              {VEC(1,1,1),0}                        // inclusive
-            , {VEC(nx+2*ngz,ny+2*ngz,nz+2*ngz),nq}  // exclusive
-        ) ;
-    // x edges
+              {VEC(ngz,ngz,ngz),0}
+            , {VEC(nx+ngz+1,ny+ngz,nz+ngz+1),nq}
+    ) ;
+    auto emf_policy_z =
+        MDRangePolicy<Rank<GRACE_NSPACEDIM+1>> (
+              {VEC(ngz,ngz,ngz),0}
+            , {VEC(nx+ngz+1,ny+ngz+1,nz+ngz),nq}
+    ) ;
     parallel_for( GRACE_EXECUTION_TAG("EVOL", "apply_resistive_emf_corrections_x")
-                , compute_edges_range_policy
+                , emf_policy_x
                 , KOKKOS_LAMBDA (VEC(int const& i, int const& j, int const& k), int const& q)
     {
-        auto assign_divF = [](const double& sqrtg, const std::array<double, 18>& dsqrtgF_dx) {
-            double divF[4];
-            resistive_get_divF(sqrtg, dsqrtgF_dx.data(), &divF);
-            return std::to_array(divF);
-        };
+        constexpr int idir = 0; 
+        constexpr int interp_dir[3] = {X_EDGE_INTERP_, Y_EDGE_INTERP_, Z_EDGE_INTERP_};
 
-        auto assign_E1 = [](
-                const int& alp, 
-                const std::array<double, 4>& uu,
-                const std::array<double, 4>& ud,
-                const std::array<double, 4>& nd,
-                const std::array<double, 4>& divF) {
-            double E1u[4];
-            resistive_get_E1(alp, uu.data(), ud.data(), nd.data(), divF.data(), &E1u);
-            return std::to_array(E1u);
-        };
+        const std::array<double, 3> E1d = compute_E1d(state, aux, sqrtgF, idx, VEC(i,j,k), q, idir);
 
-        const metric_array_t gdd = compute_edge_metric(state, VEC(i,j,k), q, X_EDGE_INTERP_);
+        const double rho = edge_interp_2(aux, VEC(i,j,k), RHO_, q, interp_dir[idir]);
+        const double res = compute_res(rho, res_params);
 
-        const std::array<double, 18> dsqrtgF_dx = compute_dqsrtgF_dx(sqrtgF, VEC(i,j,k), q, idx(0, q));
+        // emf stores along idir-direction only the idir-component, so no need for other components
+        const double corr = E1d[idir] * rho * res;
 
-        const std::array<double, 4> divF = assign_divF(gdd.sqrtg(), dsqrtgF_dx);
+        // Apply correction to lower idir edge
+        emf(VEC(i,j,k), idir, q) -= corr;
+    });
+    parallel_for( GRACE_EXECUTION_TAG("EVOL", "apply_resistive_emf_corrections_y")
+                , emf_policy_y
+                , KOKKOS_LAMBDA (VEC(int const& i, int const& j, int const& k), int const& q)
+    {
+        constexpr int idir = 1; 
+        constexpr int interp_dir[3] = {X_EDGE_INTERP_, Y_EDGE_INTERP_, Z_EDGE_INTERP_};
 
-        // const std::array<double, 4> E1u = assign_E1(gdd.alp(), const std::array<double, 4> &uu, const std::array<double, 4> &ud, const std::array<double, 4> &nd, divF);
+        const std::array<double, 3> E1d = compute_E1d(state, aux, sqrtgF, idx, VEC(i,j,k), q, idir);
 
-        //E1 = resistive_get_E1(double alp,const double uu[4],	const double ud[4],	const double nd[4],	const double divF[4],	double (*E1u)[4])
-        // corr = E1 * alp * eta
-        // emf(VEC(i,j,k), idir, q) -= corr
+        const double rho = edge_interp_2(aux, VEC(i,j,k), RHO_, q, interp_dir[idir]);
+        const double res = compute_res(rho, res_params);
+
+        // emf stores along idir-direction only the idir-component, so no need for other components
+        const double corr = E1d[idir] * rho * res;
+
+        // Apply correction to lower idir edge
+        emf(VEC(i,j,k), idir, q) -= corr;
+    });
+    parallel_for( GRACE_EXECUTION_TAG("EVOL", "apply_resistive_emf_corrections_z")
+                , emf_policy_z
+                , KOKKOS_LAMBDA (VEC(int const& i, int const& j, int const& k), int const& q)
+    {
+        constexpr int idir = 2; 
+        constexpr int interp_dir[3] = {X_EDGE_INTERP_, Y_EDGE_INTERP_, Z_EDGE_INTERP_};
+
+        const std::array<double, 3> E1d = compute_E1d(state, aux, sqrtgF, idx, VEC(i,j,k), q, idir);
+
+        const double rho = edge_interp_2(aux, VEC(i,j,k), RHO_, q, interp_dir[idir]);
+        const double res = compute_res(rho, res_params);
+
+        // emf stores along idir-direction only the idir-component, so no need for other components
+        const double corr = E1d[idir] * rho * res;
+
+        // Apply correction to lower idir edge
+        emf(VEC(i,j,k), idir, q) -= corr;
     });
 }
 #endif // GRACE_ENABLE_RESISTIVE

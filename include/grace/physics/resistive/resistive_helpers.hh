@@ -28,7 +28,9 @@
 #define GRACE_PHYSICS_RES_HELPERS_HH
 
 #include "Kokkos_MathematicalFunctions.hpp"
+#include "grace/data_structures/memory_defaults.hh"
 #include "grace/data_structures/variable_indices.hh"
+#include "grace/data_structures/variable_properties.hh"
 #include "grace/physics/fd_subexpressions.hh"
 #include "grace/utils/grace_utils.hh"
 #include "grace/utils/inline.h"
@@ -57,7 +59,7 @@ resistive_params_t get_resistive_params()
 {
     resistive_params_t resistive_params;
 
-    resistive_params.res_0   = grace::get_param<double>("resistive", "res_0");
+    resistive_params.res_0  = grace::get_param<double>("resistive", "res_0");
     resistive_params.res_f  = grace::get_param<double>("resistive", "res_f");
     resistive_params.rho_th = grace::get_param<double>("resistive", "rho_th");
     resistive_params.lambda = grace::get_param<double>("resistive", "lambda");
@@ -71,7 +73,7 @@ namespace grace {
  * @brief Device function for resistivity res following Tenes2026 v2 eq. 46.
  * */
 GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE double
-compute_res(double const rho, resistive_params_t const& resistive_params){
+compute_res(double const& rho, resistive_params_t const& resistive_params){
     double const res_0   = resistive_params.res_0;
     double const res_f  = resistive_params.res_f;
     double const rho_th = resistive_params.rho_th;
@@ -175,20 +177,20 @@ compute_sqrtgF_from_aux(const metric_array_t& gdd, const std::array<double, 4>& 
 
     const double W = Kokkos::sqrt(gdd.square_vec(zvec_u) + 1);
 
-    const double wd[4] = {-gdd._alp, zvec_d[0] / W, zvec_d[1] / W, zvec_d[2] / W};
+    const double wd[4] = {-gdd.alp(), zvec_d[0] / W, zvec_d[1] / W, zvec_d[2] / W};
 
-    resistive_get_sqrtgF(gdd._alp, Bd.data(), wd, sqrtgF);
+    resistive_get_sqrtgF(gdd.alp(), Bd.data(), wd, sqrtgF);
 }
 
 /**
- * @brief Helper to get dsqrtgF in x-direction from sqrtgF
+ * @brief Helper to get dsqrtgF in idir-direction from sqrtgF
  * */
 template<typename View>
 GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE std::array<double, 18>
-compute_dqsrtgF_dx(const View& sqrtgF, VEC(const int& i, const int& j, const int& k), const int& q, const double& invh) {
+compute_dqsrtgF_dx(const View& sqrtgF, VEC(const int& i, const int& j, const int& k), const int& q, const double& invh, const int& idir) {
     double dqrtgF_dx[18];
     for (int c = 0; c < 6; c++) {
-        const auto sqrtgF_sv = Kokkos::subview(sqrtgF, Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), c/*+6*0*/, q);
+        const auto sqrtgF_sv = Kokkos::subview(sqrtgF, Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), c + 6 * idir, q);
         fd_der_x<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dx[c]);
         fd_der_y<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dx[c+6]);
         fd_der_z<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dx[c+12]);
@@ -197,35 +199,56 @@ compute_dqsrtgF_dx(const View& sqrtgF, VEC(const int& i, const int& j, const int
 }
 
 /**
- * @brief Helper to get dsqrtgF in y-direction from sqrtgF
+ * @brief Helper for apply_resistive_emf_correction
  * */
 template<typename View>
-GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE std::array<double, 18>
-compute_dqsrtgF_dy(const View& sqrtgF, VEC(const int& i, const int& j, const int& k), const int& q, const double& invh) {
-    double dqrtgF_dy[18];
-    for (int c = 0; c < 6; c++) {
-        const auto sqrtgF_sv = Kokkos::subview(sqrtgF, Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), c+6/**1*/, q);
-        fd_der_x<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dy[c]);
-        fd_der_y<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dy[c+6]);
-        fd_der_z<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dy[c+12]);
-    }
-    return std::to_array(dqrtgF_dy);
-}
+GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE std::array<double, 3>
+compute_E1d(const var_array_t& state, const var_array_t& aux, const View& sqrtgF,
+            const scalar_array_t<GRACE_NSPACEDIM>& idx,
+            VEC(const int& i, const int& j, const int& k),
+            const int& q, const int& idir) {
+    // Use d instead of idir when working with edge_interp_2
+    constexpr int d[3] = {X_EDGE_INTERP_, Y_EDGE_INTERP_, Z_EDGE_INTERP_};
 
-/**
- * @brief Helper to get dsqrtgF in z-direction from sqrtgF
- * */
-template<typename View>
-GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE std::array<double, 18>
-compute_dqsrtgF_dz(const View& sqrtgF, VEC(const int& i, const int& j, const int& k), const int& q, const double& invh) {
-    double dqrtgF_dz[18];
-    for (int c = 0; c < 6/**1*/; c++) {
-        const auto sqrtgF_sv = Kokkos::subview(sqrtgF, Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), c+12, q);
-        fd_der_x<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dz[c]);
-        fd_der_y<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dz[c+6]);
-        fd_der_z<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dz[c+12]);
-    }
-    return std::to_array(dqrtgF_dz);
+    auto assign_divF = [](const double& sqrtg, const std::array<double, 18>& dsqrtgF_dx) {
+        double divF[4];
+        resistive_get_divF(sqrtg, dsqrtgF_dx.data(), &divF);
+        return std::to_array(divF);
+    };
+
+    auto assign_E1 = [](
+            const double& alp, 
+            const std::array<double, 4>& uu,
+            const std::array<double, 4>& ud,
+            const std::array<double, 4>& nd,
+            const std::array<double, 4>& divF) {
+        double E1u[4];
+        resistive_get_E1(alp, uu.data(), ud.data(), nd.data(), divF.data(), &E1u);
+        return std::to_array(E1u);
+    };
+
+    const metric_array_t gdd = compute_edge_metric(state, VEC(i,j,k), q, d[idir]);
+
+    const std::array<double, 18> dsqrtgF_dx = compute_dqsrtgF_dx(sqrtgF, VEC(i,j,k), q, idx(idir, q), idir);
+
+    const std::array<double, 4> divF = assign_divF(gdd.sqrtg(), dsqrtgF_dx);
+
+    const std::array<double, 3> zvec_u = get_face_edge_3vec(aux, VEC(i, j, k), ZVECX_, ZVECY_, ZVECZ_, q, d[idir]);
+    const double W = Kokkos::sqrt(gdd.square_vec(zvec_u) + 1);
+    const double alp = gdd.alp();
+    const std::array<double, 3> beta = {gdd.beta(0), gdd.beta(1), gdd.beta(2)};
+    const std::array<double, 4> uu = {
+        W / alp, 
+        -beta[0] * W + zvec_u[0], 
+        -beta[1] * W + zvec_u[1], 
+        -beta[2] * W + zvec_u[2]};
+    const std::array<double, 4> ud = gdd.lower_4vec(uu);
+    const std::array<double, 4> nd = {-alp, 0, 0, 0};
+
+    const std::array<double, 4> E1u = assign_E1(alp, uu, ud, nd, divF);
+    const std::array<double, 3> E1d = gdd.lower({E1u[1], E1u[2], E1u[3]});
+
+    return E1d;
 }
 
 }
