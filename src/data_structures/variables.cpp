@@ -156,7 +156,7 @@ variable_list_impl_t::variable_list_impl_t()
                    , nq ) ;
     #ifdef GRACE_ENABLE_RESISTIVE
     Kokkos::realloc( _sqrtgF
-                   , VEC( nx + 1 + 2*ngz,ny + 1 + 2*ngz,nz + 1 + 2*ngz)
+                   , VEC( nx + 2*ngz,ny + 2*ngz,nz + 2*ngz)
                    , GRACE_NSPACEDIM * 6
                    , nq ) ;
     #endif
@@ -259,7 +259,7 @@ void variable_list_impl_t::resize_aux_staging_and_flux_buffers(int nq_new)
                    , nq_new ) ;
     #ifdef GRACE_ENABLE_RESISTIVE
     Kokkos::realloc( _sqrtgF
-                   , VEC( nx + 1 + 2*ngz,ny + 1 + 2*ngz,nz + 1 + 2*ngz)
+                   , VEC( nx + 2*ngz,ny + 2*ngz,nz + 2*ngz)
                    , GRACE_NSPACEDIM * 6 
                    , nq_new ) ;
     #endif

@@ -1716,26 +1716,23 @@ void compute_emfs(
 }
 #endif
 #ifdef GRACE_ENABLE_RESISTIVE
-void compute_sqrtgF()
+static void compute_sqrtgF(const var_array_t& state)
 {
     using namespace Kokkos ;
     DECLARE_GRID_EXTENTS ;
 
-    // Translate between edge_interp_2 directions and common x,y,z access order
-    constexpr int interp_dir[3] = {X_EDGE_INTERP_, Y_EDGE_INTERP_, Z_EDGE_INTERP_};
-
-    const auto& state   = grace::variable_list::get().getstate();
     const auto& aux     = grace::variable_list::get().getaux();
     emf_array_t& sqrtgF = grace::variable_list::get().getsqrtgFarray();
 
     // Each cell at i,j,k calculates its lower three edges
-    // 2nd order FD stencil for physical cells will need gz edges, except for outermost gz  
+    // FD stencil for physical cells will need gz edges, except for outermost gz  
     auto compute_edges_range_policy =
         MDRangePolicy<Rank<GRACE_NSPACEDIM+1>> (
               {VEC(1,1,1),0}                        // inclusive
             , {VEC(nx+2*ngz,ny+2*ngz,nz+2*ngz),nq}  // exclusive
         ) ;
-    parallel_for( GRACE_EXECUTION_TAG("EVOL", "compute_SQRTGF_on_edges")
+    // compute edges in x dir
+    parallel_for( GRACE_EXECUTION_TAG("EVOL", "compute_SQRTGF_on_edges_x")
                 , compute_edges_range_policy
                 , KOKKOS_LAMBDA (VEC(int const& i, int const& j, int const& k), int const& q)
     {
@@ -1745,16 +1742,99 @@ void compute_sqrtgF()
             return std::to_array(out);
         };
 
-        for (int idir : interp_dir) {
-            const metric_array_t gdd = compute_edge_metric(state, VEC(i,j,k), q, idir);
-            const std::array<double, 4> Bu = get_face_edge_4vec(aux, VEC(i,j,k), BX_, BY_, BZ_, q, idir);
-            const std::array<double, 3> zvec_u = get_face_edge_3vec(aux, VEC(i, j, k), ZVECX_, ZVECY_, ZVECZ_, q, idir);
-            const std::array<double, 6> sqrtgFtemp = assign_sqrtgF(gdd, Bu, zvec_u);
-            for (int c = 0; c < 6; c++) { sqrtgF(VEC(i,j,k), c+6*idir, q) = sqrtgFtemp[c]; }
-        }
+        const metric_array_t gdd = compute_edge_metric(state, VEC(i,j,k), q, X_EDGE_INTERP_);
+        const std::array<double, 4> Bu = get_face_edge_4vec(aux, VEC(i,j,k), BX_, BY_, BZ_, q, X_EDGE_INTERP_);
+        const std::array<double, 3> zvec_u = get_face_edge_3vec(aux, VEC(i, j, k), ZVECX_, ZVECY_, ZVECZ_, q, X_EDGE_INTERP_);
+        const std::array<double, 6> sqrtgFtemp = assign_sqrtgF(gdd, Bu, zvec_u);
+        for (int c = 0; c < 6; c++) { sqrtgF(VEC(i,j,k), c/*+6*0*/, q) = sqrtgFtemp[c]; }
+    });
+    // compute edges in y dir
+    parallel_for( GRACE_EXECUTION_TAG("EVOL", "compute_SQRTGF_on_edges_y")
+                , compute_edges_range_policy
+                , KOKKOS_LAMBDA (VEC(int const& i, int const& j, int const& k), int const& q)
+    {
+        auto assign_sqrtgF = [](const metric_array_t &gdd, const std::array<double, 4>& Bu, const std::array<double, 3>& zvec_u){
+            double out[6];
+            compute_sqrtgF_from_aux(gdd, Bu, zvec_u, &out);
+            return std::to_array(out);
+        };
+
+        const metric_array_t gdd = compute_edge_metric(state, VEC(i,j,k), q, Y_EDGE_INTERP_);
+        const std::array<double, 4> Bu = get_face_edge_4vec(aux, VEC(i,j,k), BX_, BY_, BZ_, q, Y_EDGE_INTERP_);
+        const std::array<double, 3> zvec_u = get_face_edge_3vec(aux, VEC(i, j, k), ZVECX_, ZVECY_, ZVECZ_, q, Y_EDGE_INTERP_);
+        const std::array<double, 6> sqrtgFtemp = assign_sqrtgF(gdd, Bu, zvec_u);
+        for (int c = 0; c < 6; c++) { sqrtgF(VEC(i,j,k), c+6/**1*/, q) = sqrtgFtemp[c]; }
+    });
+    // compute edges in z dir
+    parallel_for( GRACE_EXECUTION_TAG("EVOL", "compute_SQRTGF_on_edges_z")
+                , compute_edges_range_policy
+                , KOKKOS_LAMBDA (VEC(int const& i, int const& j, int const& k), int const& q)
+    {
+        auto assign_sqrtgF = [](const metric_array_t &gdd, const std::array<double, 4>& Bu, const std::array<double, 3>& zvec_u){
+            double out[6];
+            compute_sqrtgF_from_aux(gdd, Bu, zvec_u, &out);
+            return std::to_array(out);
+        };
+
+        const metric_array_t gdd = compute_edge_metric(state, VEC(i,j,k), q, Z_EDGE_INTERP_);
+        const std::array<double, 4> Bu = get_face_edge_4vec(aux, VEC(i,j,k), BX_, BY_, BZ_, q, Z_EDGE_INTERP_);
+        const std::array<double, 3> zvec_u = get_face_edge_3vec(aux, VEC(i, j, k), ZVECX_, ZVECY_, ZVECZ_, q, Z_EDGE_INTERP_);
+        const std::array<double, 6> sqrtgFtemp = assign_sqrtgF(gdd, Bu, zvec_u);
+        for (int c = 0; c < 6; c++) { sqrtgF(VEC(i,j,k), c+12, q) = sqrtgFtemp[c]; }
     });
 }
+static void apply_resisitve_emf_correction() 
+{
+    using namespace Kokkos;
+    DECLARE_GRID_EXTENTS ;
 
+    // Fetch vars
+    emf_array_t& sqrtgF = grace::variable_list::get().getsqrtgFarray();
+    const auto& state   = grace::variable_list::get().getstate();
+    const auto& idx     = grace::variable_list::get().getinvspacings() ;
+    auto& emf           = grace::variable_list::get().getemfarray() ;
+
+    // Each cell at i,j,k calculates its lower three edges 
+    auto compute_edges_range_policy =
+        MDRangePolicy<Rank<GRACE_NSPACEDIM+1>> (
+              {VEC(1,1,1),0}                        // inclusive
+            , {VEC(nx+2*ngz,ny+2*ngz,nz+2*ngz),nq}  // exclusive
+        ) ;
+    // x edges
+    parallel_for( GRACE_EXECUTION_TAG("EVOL", "apply_resistive_emf_corrections_x")
+                , compute_edges_range_policy
+                , KOKKOS_LAMBDA (VEC(int const& i, int const& j, int const& k), int const& q)
+    {
+        auto assign_divF = [](const double& sqrtg, const std::array<double, 18>& dsqrtgF_dx) {
+            double divF[4];
+            resistive_get_divF(sqrtg, dsqrtgF_dx.data(), &divF);
+            return std::to_array(divF);
+        };
+
+        auto assign_E1 = [](
+                const int& alp, 
+                const std::array<double, 4>& uu,
+                const std::array<double, 4>& ud,
+                const std::array<double, 4>& nd,
+                const std::array<double, 4>& divF) {
+            double E1u[4];
+            resistive_get_E1(alp, uu.data(), ud.data(), nd.data(), divF.data(), &E1u);
+            return std::to_array(E1u);
+        };
+
+        const metric_array_t gdd = compute_edge_metric(state, VEC(i,j,k), q, X_EDGE_INTERP_);
+
+        const std::array<double, 18> dsqrtgF_dx = compute_dqsrtgF_dx(sqrtgF, VEC(i,j,k), q, idx(0, q));
+
+        const std::array<double, 4> divF = assign_divF(gdd.sqrtg(), dsqrtgF_dx);
+
+        // const std::array<double, 4> E1u = assign_E1(gdd.alp(), const std::array<double, 4> &uu, const std::array<double, 4> &ud, const std::array<double, 4> &nd, divF);
+
+        //E1 = resistive_get_E1(double alp,const double uu[4],	const double ud[4],	const double nd[4],	const double divF[4],	double (*E1u)[4])
+        // corr = E1 * alp * eta
+        // emf(VEC(i,j,k), idir, q) -= corr
+    });
+}
 #endif // GRACE_ENABLE_RESISTIVE
 template< typename eos_t >
 void add_fluxes_and_source_terms(
@@ -1845,12 +1925,6 @@ void update_CT(
     // fetch some stuff
     auto& idx   = grace::variable_list::get().getinvspacings() ;
     auto& emf   = grace::variable_list::get().getemfarray() ;
-
-//#ifdef GRACE_ENABLE_RESISTIVE
-    auto& aux   = grace::variable_list::get().getaux();
-    auto& state = grace::variable_list::get().getstate();
-//#endif //GRACE_ENABLE_RESISTIVE
-
     //**************************************************************************************************/
     //
     // loop ranges
@@ -1874,20 +1948,12 @@ void update_CT(
                 , advance_stag_policy_x
                 , KOKKOS_LAMBDA (VEC(int const& i, int const& j, int const& k), int const& q)
     {
-//#ifdef GRACE_ENABLE_RESISTIVE
-        // resistive_get_divF(double sqrtg, const double *dsqrtgF_dx, double (*divF)[4])
-//#endif //GRACE_ENABLE_RESISTIVE
-
         // d/dt B^x_i-1/2,j,k = d/dz E^y - d/dy E^z
         //                    = 1/dz (E^y_{i-1/2,j,k+1/2}-E^y_{i-1/2,j,k-1/2})
         //                    + 1/dy (E^z_{i-1/2,j-1/2,k}-E^z_{i-1/2,j+1/2,k})
         new_stag_state.face_staggered_fields_x(VEC(i,j,k),BSX_,q) += dt * dtfact * (
             (emf(VEC(i,j,k+1),1,q)-emf(VEC(i,j,k),1,q)) * idx(2,q)
           + (emf(VEC(i,j,k),2,q)-emf(VEC(i,j+1,k),2,q)) * idx(1,q)
-#ifdef GRACE_ENABLE_RESISTIVE
-        //                    - 1/dz (E1t^y_{i-1/2,j,k+1/2}-E1t^y_{i-1/2,j,k-1/2})
-        //                    + 1/dy (E1t^z_{i-1/2,j-1/2,k}-E1t^z_{i-1/2,j+1/2,k})
-#endif //GRACE_ENABLE_RESISTIVE
         )  ;
     } ) ;
     //**************************************************************************************************/
@@ -2242,9 +2308,11 @@ void advance_substep( double const t, double const dt, double const dtfact
     //**************************************************************************************************/
     reflux_correct_fluxes(flux_context) ;
     //**************************************************************************************************/
-#ifdef GRACE_ENABLE_RESISTIVE
-    compute_sqrtgF();
-#endif
+//#ifdef GRACE_ENABLE_RESISTIVE
+    compute_sqrtgF(old_state);
+    //**************************************************************************************************/
+    apply_resisitve_emf_correction();
+//#endif
     //**************************************************************************************************/
     // Mass-conservation diagnostic: integrate the DENS face flux over the
     // outer (non-periodic) domain boundary using the SAME (corrected) flux

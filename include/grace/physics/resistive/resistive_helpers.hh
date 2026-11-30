@@ -29,6 +29,7 @@
 
 #include "Kokkos_MathematicalFunctions.hpp"
 #include "grace/data_structures/variable_indices.hh"
+#include "grace/physics/fd_subexpressions.hh"
 #include "grace/utils/grace_utils.hh"
 #include "grace/utils/inline.h"
 #include "grace/utils/math.hh"
@@ -89,8 +90,8 @@ compute_res(double const rho, resistive_params_t const& resistive_params){
 template <typename View>
 GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE double
 edge_interp_2(View const& view,
-               VEC(int const i, int const j, int const k),
-               int const ivar, int const q, int const idir) {
+                VEC(int const& i, int const& j, int const& k),
+                int const& ivar, int const& q, int const& idir) {
     int const di = utils::delta(0, idir);
     int const dj = utils::delta(1, idir);
 #ifdef GRACE_3D
@@ -113,8 +114,8 @@ edge_interp_2(View const& view,
 template<typename View>
 GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE grace::metric_array_t
 compute_edge_metric(View const& state,
-                    VEC(int const i, int const j, int const k),
-                    int const q, int const idir) {
+                VEC(int const& i, int const& j, int const& k),
+                int const& q, int const& idir) {
     auto interp = [&](int const ivar) {
         return edge_interp_2(state, VEC(i, j, k), ivar, q, idir);
     };
@@ -139,13 +140,13 @@ compute_edge_metric(View const& state,
 template<typename View>
 GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE std::array<double, 4>
 get_face_edge_4vec(View const& view,
-                VEC(int const i, int const j, int const k),
-                int const ivar_x, int const ivar_y, int const ivar_z,
-                int const q, int const idir) {
-        return std::array<double, 4>{0.0,
-                                    edge_interp_2(view, i, j, k, ivar_x, q, idir),
-                                    edge_interp_2(view, i, j, k, ivar_y, q, idir),
-                                    edge_interp_2(view, i, j, k, ivar_z, q, idir)};
+                VEC(int const& i, int const& j, int const& k),
+                int const& ivar_x, int const& ivar_y, int const& ivar_z,
+                int const& q, int const& idir) {
+    return std::array<double, 4>{0.0,
+                                edge_interp_2(view, i, j, k, ivar_x, q, idir),
+                                edge_interp_2(view, i, j, k, ivar_y, q, idir),
+                                edge_interp_2(view, i, j, k, ivar_z, q, idir)};
 }
 
 /** 
@@ -154,13 +155,13 @@ get_face_edge_4vec(View const& view,
 template<typename View>
 GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE std::array<double, 3>
 get_face_edge_3vec(View const& view,
-                VEC(int const i, int const j, int const k),
-                int const ivar_x, int const ivar_y, int const ivar_z,
-                int const q, int const idir) {
-        return std::array<double, 3>{
-                                    edge_interp_2(view, i, j, k, ivar_x, q, idir),
-                                    edge_interp_2(view, i, j, k, ivar_y, q, idir),
-                                    edge_interp_2(view, i, j, k, ivar_z, q, idir)};
+                VEC(int const& i, int const& j, int const& k),
+                int const& ivar_x, int const& ivar_y, int const& ivar_z,
+                int const& q, int const& idir) {
+    return std::array<double, 3>{
+                                edge_interp_2(view, i, j, k, ivar_x, q, idir),
+                                edge_interp_2(view, i, j, k, ivar_y, q, idir),
+                                edge_interp_2(view, i, j, k, ivar_z, q, idir)};
 }
 
 /**
@@ -168,16 +169,64 @@ get_face_edge_3vec(View const& view,
  * */
 GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE void
 compute_sqrtgF_from_aux(const metric_array_t& gdd, const std::array<double, 4>& Bu, const std::array<double, 3>& zvec_u, double (*sqrtgF)[6]) {
-        const std::array<double, 4> Bd = gdd.lower_4vec(Bu);
+    const std::array<double, 4> Bd = gdd.lower_4vec(Bu);
 
-        const std::array<double, 3> zvec_d = gdd.lower(zvec_u);
+    const std::array<double, 3> zvec_d = gdd.lower(zvec_u);
 
-        const double W_inv = Kokkos::sqrt(gdd.square_vec(zvec_u) + 1);
+    const double W_inv = Kokkos::sqrt(gdd.square_vec(zvec_u) + 1);
 
-        const double wd[4] = {gdd._alp, zvec_d[0] * W_inv, zvec_d[1] * W_inv, zvec_d[2] * W_inv};
+    const double wd[4] = {gdd._alp, zvec_d[0] * W_inv, zvec_d[1] * W_inv, zvec_d[2] * W_inv};
 
-        resistive_get_sqrtgF(gdd._alp, Bd.data(), wd, sqrtgF);
+    resistive_get_sqrtgF(gdd._alp, Bd.data(), wd, sqrtgF);
+}
+
+/**
+ * @brief Helper to get dsqrtgF in x-direction from sqrtgF
+ * */
+template<typename View>
+GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE std::array<double, 18>
+compute_dqsrtgF_dx(const View& sqrtgF, VEC(const int& i, const int& j, const int& k), const int& q, const double& invh) {
+    double dqrtgF_dx[18];
+    for (int c = 0; c < 6; c++) {
+        const auto sqrtgF_sv = Kokkos::subview(sqrtgF, Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), c/*+6*0*/, q);
+        fd_der_x<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dx[c]);
+        fd_der_y<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dx[c+6]);
+        fd_der_z<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dx[c+12]);
+    }
+    return std::to_array(dqrtgF_dx);
+}
+
+/**
+ * @brief Helper to get dsqrtgF in y-direction from sqrtgF
+ * */
+template<typename View>
+GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE std::array<double, 18>
+compute_dqsrtgF_dy(const View& sqrtgF, VEC(const int& i, const int& j, const int& k), const int& q, const double& invh) {
+    double dqrtgF_dy[18];
+    for (int c = 0; c < 6; c++) {
+        const auto sqrtgF_sv = Kokkos::subview(sqrtgF, Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), c+6/**1*/, q);
+        fd_der_x<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dy[c]);
+        fd_der_y<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dy[c+6]);
+        fd_der_z<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dy[c+12]);
+    }
+    return std::to_array(dqrtgF_dy);
+}
+
+/**
+ * @brief Helper to get dsqrtgF in z-direction from sqrtgF
+ * */
+template<typename View>
+GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE std::array<double, 18>
+compute_dqsrtgF_dz(const View& sqrtgF, VEC(const int& i, const int& j, const int& k), const int& q, const double& invh) {
+    double dqrtgF_dz[18];
+    for (int c = 0; c < 6/**1*/; c++) {
+        const auto sqrtgF_sv = Kokkos::subview(sqrtgF, Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), c+12, q);
+        fd_der_x<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dz[c]);
+        fd_der_y<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dz[c+6]);
+        fd_der_z<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dz[c+12]);
+    }
+    return std::to_array(dqrtgF_dz);
 }
 
 }
-#endif
+#endif // GRACE_PHYSICS_RES_HELPERS_HH
