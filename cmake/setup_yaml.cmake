@@ -19,6 +19,15 @@ if(GRACE_USE_BUNDLED_DEPS)
     set(YAML_CPP_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
     set(YAML_CPP_BUILD_CONTRIB  OFF CACHE BOOL "" FORCE)
     add_subdirectory(${CMAKE_SOURCE_DIR}/extern/yaml-cpp)
+    # yaml-cpp is pure host code.  When CMAKE_CXX_COMPILER is Kokkos'
+    # nvcc_wrapper every .cpp is compiled as CUDA (-x cu), and nvcc's
+    # front-end mangles yaml-cpp's bundled dragonbox.h (fptostring.cpp fails
+    # with "could not convert ... from bool to symmetric_boundary", seen with
+    # CUDA 13.5 + GCC 16).  Bypass nvcc and hand yaml-cpp straight to the
+    # host compiler.
+    if(CMAKE_CXX_COMPILER MATCHES "nvcc_wrapper")
+        target_compile_options(yaml-cpp PRIVATE --host-only)
+    endif()
     # yaml-cpp 0.9.0 exposes `yaml-cpp::yaml-cpp` as an ALIAS pointing at
     # the underlying `yaml-cpp` target.  CMake forbids ALIAS→ALIAS, so we
     # have to alias the underlying target directly.  Earlier versions
