@@ -43,14 +43,16 @@
 /**
  * @brief Resistive parameters
  *
- * Follows Tenet2026 v2.
+ * Follows Tenes2026 v2.
  * */
 struct resistive_params_t {
     double res_0;     //!< Peak Resistivity
     double res_f;    //!< Lowest resistivity value
     double rho_th;   //!< Critical transition density (see Tenet2026 v2 fig. 4)
-    double lambda;   //!< Logaritmic width for the resistivity profile
+    double lambda;   //!< Logarithmic width for the resistivity profile
 } ;
+
+namespace grace {
 
 /** @brief Get resistive parameters from the parameter store.
  */
@@ -66,8 +68,6 @@ resistive_params_t get_resistive_params()
 
     return resistive_params;
 }
-
-namespace grace {
 
 /**
  * @brief Device function for resistivity res following Tenes2026 v2 eq. 46.
@@ -146,9 +146,9 @@ get_face_edge_4vec(View const& view,
                 int const& ivar_x, int const& ivar_y, int const& ivar_z,
                 int const& q, int const& idir) {
     return std::array<double, 4>{0.0,
-                                edge_interp_2(view, i, j, k, ivar_x, q, idir),
-                                edge_interp_2(view, i, j, k, ivar_y, q, idir),
-                                edge_interp_2(view, i, j, k, ivar_z, q, idir)};
+                                edge_interp_2(view, VEC(i,j,k), ivar_x, q, idir),
+                                edge_interp_2(view, VEC(i,j,k), ivar_y, q, idir),
+                                edge_interp_2(view, VEC(i,j,k), ivar_z, q, idir)};
 }
 
 /** 
@@ -161,9 +161,9 @@ get_face_edge_3vec(View const& view,
                 int const& ivar_x, int const& ivar_y, int const& ivar_z,
                 int const& q, int const& idir) {
     return std::array<double, 3>{
-                                edge_interp_2(view, i, j, k, ivar_x, q, idir),
-                                edge_interp_2(view, i, j, k, ivar_y, q, idir),
-                                edge_interp_2(view, i, j, k, ivar_z, q, idir)};
+                                edge_interp_2(view, VEC(i,j,k), ivar_x, q, idir),
+                                edge_interp_2(view, VEC(i,j,k), ivar_y, q, idir),
+                                edge_interp_2(view, VEC(i,j,k), ivar_z, q, idir)};
 }
 
 /**
@@ -187,15 +187,15 @@ compute_sqrtgF_from_aux(const metric_array_t& gdd, const std::array<double, 4>& 
  * */
 template<typename View>
 GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE std::array<double, 18>
-compute_dqsrtgF_dx(const View& sqrtgF, VEC(const int& i, const int& j, const int& k), const int& q, const double& invh, const int& idir) {
-    double dqrtgF_dx[18];
+compute_dsqrtgF_dx(const View& sqrtgF, VEC(const int& i, const int& j, const int& k), const int& q, const double& invh, const int& idir) {
+    double dsqrtgF_dx[18];
     for (int c = 0; c < 6; c++) {
         const auto sqrtgF_sv = Kokkos::subview(sqrtgF, Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), c + 6 * idir, q);
-        fd_der_x<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dx[c]);
-        fd_der_y<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dx[c+6]);
-        fd_der_z<2>(sqrtgF_sv, VEC(i,j,k), invh, &dqrtgF_dx[c+12]);
+        fd_der_x<2>(sqrtgF_sv, VEC(i,j,k), invh, &dsqrtgF_dx[c]);
+        fd_der_y<2>(sqrtgF_sv, VEC(i,j,k), invh, &dsqrtgF_dx[c+6]);
+        fd_der_z<2>(sqrtgF_sv, VEC(i,j,k), invh, &dsqrtgF_dx[c+12]);
     }
-    return std::to_array(dqrtgF_dx);
+    return std::to_array(dsqrtgF_dx);
 }
 
 /**
@@ -203,7 +203,8 @@ compute_dqsrtgF_dx(const View& sqrtgF, VEC(const int& i, const int& j, const int
  * */
 template<typename View>
 GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE std::array<double, 3>
-compute_E1d(const var_array_t& state, const var_array_t& aux, const View& sqrtgF,
+compute_emf_correction_term(const var_array_t& state, const var_array_t& aux, 
+            const View& sqrtgF, const resistive_params_t& res_params,
             const scalar_array_t<GRACE_NSPACEDIM>& idx,
             VEC(const int& i, const int& j, const int& k),
             const int& q, const int& idir) {
@@ -246,9 +247,14 @@ compute_E1d(const var_array_t& state, const var_array_t& aux, const View& sqrtgF
     const std::array<double, 4> nd = {-alp, 0, 0, 0};
 
     const std::array<double, 4> E1u = assign_E1(alp, uu, ud, nd, divF);
-    const std::array<double, 3> E1d = gdd.lower({E1u[1], E1u[2], E1u[3]});
 
-    return E1d;
+    const double rho = edge_interp_2(aux, VEC(i,j,k), RHO_, q, idir);
+    const double res = compute_res(rho, res_params);
+    const double c = res * alp;
+
+    const std::array<double, 3> corr_d = gdd.lower({E1u[1] * c, E1u[2] * c, E1u[3] * c});
+
+    return corr_d;
 }
 
 }
