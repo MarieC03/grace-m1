@@ -1814,7 +1814,6 @@ static void apply_resistive_emf_correction(const var_array_t& state)
                 , KOKKOS_LAMBDA (VEC(int const& i, int const& j, int const& k), int const& q)
     {
         constexpr int idir = 0; 
-        constexpr int interp_dir[3] = {X_EDGE_INTERP_, Y_EDGE_INTERP_, Z_EDGE_INTERP_};
 
         const double corr = compute_emf_correction_term(state, aux, sqrtgF, res_params, idx, VEC(i,j,k), q, idir);
 
@@ -1826,7 +1825,6 @@ static void apply_resistive_emf_correction(const var_array_t& state)
                 , KOKKOS_LAMBDA (VEC(int const& i, int const& j, int const& k), int const& q)
     {
         constexpr int idir = 1; 
-        constexpr int interp_dir[3] = {X_EDGE_INTERP_, Y_EDGE_INTERP_, Z_EDGE_INTERP_};
 
         const double corr = compute_emf_correction_term(state, aux, sqrtgF, res_params, idx, VEC(i,j,k), q, idir);
 
@@ -1838,7 +1836,6 @@ static void apply_resistive_emf_correction(const var_array_t& state)
                 , KOKKOS_LAMBDA (VEC(int const& i, int const& j, int const& k), int const& q)
     {
         constexpr int idir = 2; 
-        constexpr int interp_dir[3] = {X_EDGE_INTERP_, Y_EDGE_INTERP_, Z_EDGE_INTERP_};
 
         const double corr = compute_emf_correction_term(state, aux, sqrtgF, res_params, idx, VEC(i,j,k), q, idir);
 

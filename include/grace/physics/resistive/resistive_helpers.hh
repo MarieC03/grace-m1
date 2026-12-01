@@ -230,7 +230,7 @@ compute_emf_correction_term(const var_array_t& state, const var_array_t& aux,
 
     const metric_array_t gdd = compute_edge_metric(state, VEC(i,j,k), q, d[idir]);
 
-    const std::array<double, 18> dsqrtgF_dx = compute_dqsrtgF_dx(sqrtgF, VEC(i,j,k), q, idx(idir, q), idir);
+    const std::array<double, 18> dsqrtgF_dx = compute_dsqrtgF_dx(sqrtgF, VEC(i,j,k), q, idx(idir, q), idir);
 
     const std::array<double, 4> divF = assign_divF(gdd.sqrtg(), dsqrtgF_dx);
 
@@ -248,7 +248,7 @@ compute_emf_correction_term(const var_array_t& state, const var_array_t& aux,
 
     const std::array<double, 4> E1u = assign_E1(alp, uu, ud, nd, divF);
 
-    const double rho = edge_interp_2(aux, VEC(i,j,k), RHO_, q, idir);
+    const double rho = edge_interp_2(aux, VEC(i,j,k), RHO_, q, d[idir]);
     const double res = compute_res(rho, res_params);
     const double c = res * alp;
 
