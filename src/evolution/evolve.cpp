@@ -1816,10 +1816,10 @@ static void apply_resistive_emf_correction(const var_array_t& state)
         constexpr int idir = 0; 
         constexpr int interp_dir[3] = {X_EDGE_INTERP_, Y_EDGE_INTERP_, Z_EDGE_INTERP_};
 
-        const std::array<double, 3> corr = compute_emf_correction_term(state, aux, sqrtgF, res_params, idx, VEC(i,j,k), q, idir);
+        const double corr = compute_emf_correction_term(state, aux, sqrtgF, res_params, idx, VEC(i,j,k), q, idir);
 
         // Apply correction to lower idir edge
-        emf(VEC(i,j,k), idir, q) += corr[idir];
+        emf(VEC(i,j,k), idir, q) += corr;
     });
     parallel_for( GRACE_EXECUTION_TAG("EVOL", "apply_resistive_emf_corrections_y")
                 , emf_policy_y
@@ -1828,10 +1828,10 @@ static void apply_resistive_emf_correction(const var_array_t& state)
         constexpr int idir = 1; 
         constexpr int interp_dir[3] = {X_EDGE_INTERP_, Y_EDGE_INTERP_, Z_EDGE_INTERP_};
 
-        const std::array<double, 3> corr = compute_emf_correction_term(state, aux, sqrtgF, res_params, idx, VEC(i,j,k), q, idir);
+        const double corr = compute_emf_correction_term(state, aux, sqrtgF, res_params, idx, VEC(i,j,k), q, idir);
 
         // Apply correction to lower idir edge
-        emf(VEC(i,j,k), idir, q) += corr[idir];
+        emf(VEC(i,j,k), idir, q) += corr;
     });
     parallel_for( GRACE_EXECUTION_TAG("EVOL", "apply_resistive_emf_corrections_z")
                 , emf_policy_z
