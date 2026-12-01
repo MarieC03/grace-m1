@@ -11,3 +11,5 @@ testb
 .claude
 .clangd
 compile_commands.json
+checkpoint*
+run*
