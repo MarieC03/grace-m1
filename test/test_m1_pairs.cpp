@@ -23,6 +23,34 @@ void fd(grid const& g,double T,double eta,double* f,double& n,double& J) {
 material const matter{10,20,6e37,0.8,0.2};
 }
 
+TEST_CASE("Discrete first-bin Fermi face preserves both moments at roundoff", "[pairs][cold_face]") {
+    grid g; g.init(16,12.);
+    double const n=.125*g.w[0], J=g.e[0]*n;
+    double f[max_order]{};
+    REQUIRE(reconstruct(g,n,std::nextafter(J,0.),f));
+    REQUIRE(f[0]==.125);
+    for(int i=1;i<g.n;++i) REQUIRE(f[i]==0);
+    REQUIRE_FALSE(reconstruct(g,n,J*(1-1e-10),f));
+    REQUIRE_FALSE(reconstruct(g,2*g.w[0],2*g.w[0]*g.e[0],f));
+}
+
+TEST_CASE("Newton can probe a nearly empty species alongside a populated one", "[pairs][cold_face]") {
+    double const tiny=1e-25;
+    double x[10]={tiny,0,0,0,tiny,1,0,0,0,1},residual;
+    auto const equations=[&](double const* u,double* r) {
+        if(u[4]<=0 || u[0]<u[4] || u[0]>10*u[4]) return false;
+        for(int i=1;i<=3;++i) if(std::abs(u[i])>u[0]) return false;
+        for(int i=0;i<10;++i) r[i]=u[i];
+        r[0]-=tiny; r[4]-=tiny;
+        r[5]-=1.25; r[9]-=1.;
+        return true;
+    };
+    REQUIRE(newton<10,true>(equations,x,residual));
+    REQUIRE_THAT(x[5],WithinRel(1.25,1e-10));
+    REQUIRE(x[0]==tiny);
+    REQUIRE(x[4]==tiny);
+}
+
 #if !defined(KOKKOS_ENABLE_CUDA) && !defined(KOKKOS_ENABLE_HIP) && !defined(KOKKOS_ENABLE_SYCL)
 TEST_CASE("Exact thermal cache checks every input and isolates tau mutation", "[pairs][thermal_cache]") {
     channels const ch{true,true,true};
@@ -663,6 +691,24 @@ TEST_CASE("Pair fixed point and nonzero ordinary EAS share one stage", "[pairs]"
     for(int s=0;s<2;++s) {
         REQUIRE_THAT(out[5*s],WithinRel(old[5*s],2e-9));
         REQUIRE_THAT(out[5*s+4],WithinRel(old[5*s+4],2e-9));
+    }
+}
+
+TEST_CASE("Weak vacuum emission retains its physical energy and number", "[pairs][cold_face]") {
+    kernel k;
+    REQUIRE(k.init(matter,{true,true,false},16,10));
+    for(int i=0;i<k.g.n;++i) for(int j=0;j<k.g.n;++j) k.a[i][j]*=1e-35;
+    double empty[max_order]{};
+    auto const emission=evaluate(k,empty,empty);
+    REQUIRE(emission.number>0);
+    metric_array_t metric({1,0,0,1,0,1},{0,0,0},1);
+    m1_prims_array_t base[2]{}; m1_eas_array_t eas[2]{};
+    double old[10]{},out[10],res;
+    double const dt=.1;
+    REQUIRE(implicit_update(k,metric,base,eas,old,out,dt,res));
+    for(int s=0;s<2;++s) {
+        REQUIRE_THAT(out[5*s],WithinRel(dt*emission.energy[s]*energy_unit/time_unit,1e-9));
+        REQUIRE_THAT(out[5*s+4],WithinRel(dt*emission.number*number_unit/time_unit,1e-9));
     }
 }
 

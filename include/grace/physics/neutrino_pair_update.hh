@@ -41,7 +41,7 @@ KOKKOS_INLINE_FUNCTION double residual_scale(double const (&x)[N]) {
 }
 
 // Small, scaled, damped Newton solve; no allocation, exceptions, or vendor API.
-template<int N, class Function, class Prepare, class Probe>
+template<int N, bool radiation_moments=false, class Function, class Prepare, class Probe>
 KOKKOS_INLINE_FUNCTION bool newton_blocks(Function const& fun, Prepare const& prepare,
     Probe const& probe, double (&x)[N], double& norm,newton_diagnostic* trace=nullptr,int iteration_limit=60) {
     if(trace) *trace={};
@@ -61,7 +61,17 @@ KOKKOS_INLINE_FUNCTION bool newton_blocks(Function const& fun, Prepare const& pr
             for(int k=0;k<12 && !ok;++k) {
                 x[j]=save+h; ok=probe(x,rp);
                 if(!ok) { h=-h; x[j]=save+h; ok=probe(x,rp); }
-                if(!ok) h=Kokkos::fabs(h)*0.1;
+                if(!ok) {
+                    h=Kokkos::fabs(h)*0.1;
+                    if constexpr(radiation_moments) {
+                        // Each flux component shares its species' energy scale.
+                        // A nearly empty species can occupy a much smaller
+                        // admissible interval than the generic probe floor.
+                        static_assert(N%5==0);
+                        double const radius=Kokkos::fabs(j%5==4 || j%5==0 ? save : x[j-j%5]);
+                        if(1e-5*radius>0) h=Kokkos::fmin(h,1e-5*radius);
+                    }
+                }
             }
             x[j]=save;
             if(!ok) return false;
@@ -120,9 +130,9 @@ KOKKOS_INLINE_FUNCTION bool newton_blocks(Function const& fun, Prepare const& pr
     return accepted;
 }
 
-template<int N, class Function>
+template<int N, bool radiation_moments=false, class Function>
 KOKKOS_INLINE_FUNCTION bool newton(Function const& fun,double (&x)[N],double& norm,newton_diagnostic* trace=nullptr,int iteration_limit=60) {
-    return newton_blocks<N>(fun,[](){},fun,x,norm,trace,iteration_limit);
+    return newton_blocks<N,radiation_moments>(fun,[](){},fun,x,norm,trace,iteration_limit);
 }
 
 // Per-species trial data for one local solve. Grid, metric, base and EAS
@@ -137,7 +147,7 @@ struct species_trial_cache {
 
     KOKKOS_INLINE_FUNCTION bool update(
         grid const& g, metric_array_t const& metric, m1_prims_array_t const& base,
-        m1_eas_array_t const& eas, double const* u,diagnostic* trace=nullptr) {
+        m1_eas_array_t const& eas, double const* u,diagnostic* trace=nullptr,bool need_shape=false) {
         bool same=valid;
         for(int v=0;v<5 && same;++v)
             same=moments[v]==Kokkos::bit_cast<std::uint64_t>(u[v]);
@@ -155,7 +165,7 @@ struct species_trial_cache {
         closure.update_closure(u[0],{u[1],u[2],u[3]},0,true);
         J=closure.J;
         double const n=u[4]/closure.Gamma;
-        if(!reconstruct(g,n/number_unit,J/energy_unit,f,trace,shape)) return false;
+        if(!reconstruct(g,n/number_unit,J/energy_unit,f,trace,need_shape?shape:nullptr)) return false;
         double energy_momentum[4];
         closure.get_implicit_sources(eas,energy_momentum);
         for(int v=0;v<4;++v) ordinary[v]=energy_momentum[v];
@@ -167,6 +177,35 @@ struct species_trial_cache {
         return true;
     }
 };
+
+// Near vacuum, the LTE scale can exceed a species' actual emission by
+// many orders of magnitude. Estimate the moment scales and the initial
+// iterate from the full collision source. The subsequent implicit solve
+// still uses the original stage RHS and all its blocking and loss terms.
+template<int N, class RHS>
+KOKKOS_INLINE_FUNCTION bool dilute_source_seed(RHS const& rhs, double const (&old)[N],
+    double h, double (&scale)[N], double (&x)[N]) {
+    bool dilute=false;
+    for(int a=0;a<N;a+=5)
+        dilute |= old[a]>=0 && old[a]<scale[a] && old[a+4]>=0 && old[a+4]<scale[a+4];
+    if(!dilute) return false;
+    double predicted[N];
+    if(!rhs(old,predicted)) return false;
+    for(int a=0;a<N;++a) {
+        predicted[a]=old[a]+h*predicted[a];
+        if(!Kokkos::isfinite(predicted[a])) return false;
+    }
+    for(int a=0;a<N;a+=5) {
+        bool const predict=predicted[a]>0 && predicted[a+4]>0;
+        for(int v=0;v<5;++v) {
+            int const ref=a+(v==4?4:0);
+            double const magnitude=Kokkos::fmax(old[ref],predicted[ref]);
+            if(magnitude>0) scale[a+v]=Kokkos::fmax(std::numeric_limits<double>::min(),magnitude);
+            x[a+v]=(predict?predicted[a+v]:old[a+v])/scale[a+v];
+        }
+    }
+    return true;
+}
 
 // old/out: undensitized lab-frame E,F_i,N for each individual species.
 // Same kernel event enters both N equations; ordinary EAS remains in this
@@ -231,7 +270,13 @@ KOKKOS_INLINE_FUNCTION bool implicit_update(
         x[5*s]=jeq*energy_unit*1e-8/scale[5*s];
         x[5*s+4]=neq*number_unit*1e-8/scale[5*s+4];
     }
-    bool solved=newton<10>(fun,x,residual);
+    double original_scale[10], original_x[10];
+    for(int a=0;a<10;++a) { original_scale[a]=scale[a];original_x[a]=x[a]; }
+    bool solved=!alternate_seed && dilute_source_seed(rhs,old,h,scale,x) && newton<10,true>(fun,x,residual);
+    if(!solved) {
+        for(int a=0;a<10;++a) { scale[a]=original_scale[a];x[a]=original_x[a]; }
+        solved=newton<10>(fun,x,residual);
+    }
     if(!solved && alternate_seed) {
         for(int a=0;a<10;++a) x[a]=alternate_seed[a]/scale[a];
         solved=newton<10>(fun,x,residual);
@@ -246,7 +291,7 @@ KOKKOS_INLINE_FUNCTION bool implicit_update(
         }
         for(int step=0;step<=8;++step) {
             stage_h=h*Kokkos::pow(2.0,step-8);
-            if(!newton<10>(fun,x,residual)) return false;
+            if(!newton<10>(fun,x,residual) && !newton<10,true>(fun,x,residual)) return false;
         }
     }
     for(int i=0;i<10;++i) out[i]=x[i]*scale[i];

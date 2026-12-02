@@ -11,6 +11,7 @@
 #error "neutrino_pair_collision.hh needs a build with -DGRACE_M1_PAIR_KERNELS=ON"
 #endif
 #include <Kokkos_Core.hpp>
+#include <limits>
 #include <grace/physics/neutrino_source_profile.hh>
 #include <grace/physics/neutrino_pair_diagnostics.hh>
 #if !defined(KOKKOS_ENABLE_CUDA) && !defined(KOKKOS_ENABLE_HIP) && !defined(KOKKOS_ENABLE_SYCL)
@@ -431,6 +432,15 @@ KOKKOS_INLINE_FUNCTION bool reconstruct(grid const& g, double n, double J, doubl
         return false;
     }
     double const mean=J/n;
+    // At the lowest discrete energy the two moment constraints uniquely
+    // determine the occupations. The inverse temperature diverges here.
+    // A continuum model requesting a finite FD shape still uses its own fit.
+    if(!shape && n<=g.w[0] && Kokkos::fabs(mean-g.e[0])<=
+       8*std::numeric_limits<double>::epsilon()*g.e[0]) {
+        f[0]=n/g.w[0];
+        for(int i=1;i<g.n;++i) f[i]=0;
+        return true;
+    }
     // With nonnegative occupations, J/n is a weighted average of the nodes.
     // More Newton iterations cannot fit a mean outside their convex hull.
     if(!(mean>=g.e[0] && mean<=g.e[g.n-1])) {

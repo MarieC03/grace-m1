@@ -107,7 +107,7 @@ KOKKOS_INLINE_FUNCTION bool leptonic_implicit_update(
     auto const rhs=[&](double const* u,double* source) {
         for(int s=0;s<4;++s) {
             int const b=5*s;
-            if(!trial[s].update(thermal.g,metric,base[s],eas[s],u+b,trace?&trace->reconstruction:nullptr)) {
+            if(!trial[s].update(thermal.g,metric,base[s],eas[s],u+b,trace?&trace->reconstruction:nullptr,decay.grey)) {
                 if(trace)trace->species=s;
                 return false;
             }
@@ -192,7 +192,14 @@ KOKKOS_INLINE_FUNCTION bool leptonic_implicit_update(
     };
     seed(prefer_seed && alternate_seed ? alternate_seed : old);
     if(trace)trace->phase=2;
-    bool solved=solve();
+    double original_scale[20];
+    for(int a=0;a<20;++a) original_scale[a]=scale[a];
+    bool solved=!prefer_seed && dilute_source_seed(rhs,old,h,scale,x) && solve();
+    if(!solved) {
+        for(int a=0;a<20;++a) scale[a]=original_scale[a];
+        seed(prefer_seed && alternate_seed ? alternate_seed : old);
+        solved=solve();
+    }
     if(!solved && alternate_seed) {
         // The ARS232 stage RHS can lie outside the realizable set even
         // when its full implicit solution is admissible. Use the previous
@@ -205,33 +212,53 @@ KOKKOS_INLINE_FUNCTION bool leptonic_implicit_update(
         for(int step=0;step<=10;++step) {
             if(trace) {trace->phase=3;trace->continuation=step;}
             stage_h=h*Kokkos::pow(2.0,step-10);
-            if(!solve()) return false;
+            // Keep the ordinary Newton solution when it succeeds. At a
+            // vacuum face, try probes on the individual species' scale
+            // before rejecting this continuation step.
+            if(!solve() && !newton<20,true>(fun,x,residual,trace?&trace->nonlinear:nullptr)) return false;
         }
     }
-    for(int a=0;a<20;++a) out[a]=x[a]*scale[a];
-    // Project only roundoff/Newton error onto the reaction stoichiometry.
-    // Do not compute h*net_rate explicitly again in a stiff problem.
-    double d[4],b[4],q[4],projection_weight[4],lower[4],upper[4];
-    for(int s=0;s<4;++s) {
-        m1_closure_t cl{base[s],metric};
-        cl.update_closure(out[5*s],{out[5*s+1],out[5*s+2],out[5*s+3]},0,true);
-        d[s]=1+h*metric.alp()*eas[s][KANL]/cl.Gamma;
-        b[s]=old[5*s+4]+h*metric.alp()*eas[s][ETANL];
-        q[s]=d[s]*out[5*s+4]-b[s];
-        projection_weight[s]=d[s]*scale[5*s+4];
-        double nmin,nmax;
-        discrete_number_bounds(thermal.g,cl.J/energy_unit,nmin,nmax);
-        double const Nmin=nmin*number_unit*cl.Gamma,Nmax=nmax*number_unit*cl.Gamma;
-        // Keep the already reconstructed input admissible to its existing
-        // roundoff tolerance, but never push it farther beyond a moment bound.
-        lower[s]=q[s]+d[s]*Kokkos::fmin(0.0,Nmin-out[5*s+4]);
-        upper[s]=q[s]+d[s]*Kokkos::fmax(0.0,Nmax-out[5*s+4]);
+    auto const project=[&]() {
+        for(int a=0;a<20;++a) out[a]=x[a]*scale[a];
+        // Project only roundoff/Newton error onto the reaction stoichiometry.
+        // Do not compute h*net_rate explicitly again in a stiff problem.
+        double d[4],b[4],q[4],original_q[4],projection_weight[4],lower[4],upper[4];
+        for(int s=0;s<4;++s) {
+            m1_closure_t cl{base[s],metric};
+            cl.update_closure(out[5*s],{out[5*s+1],out[5*s+2],out[5*s+3]},0,true);
+            d[s]=1+h*metric.alp()*eas[s][KANL]/cl.Gamma;
+            b[s]=old[5*s+4]+h*metric.alp()*eas[s][ETANL];
+            q[s]=d[s]*out[5*s+4]-b[s];
+            original_q[s]=q[s];
+            projection_weight[s]=d[s]*scale[5*s+4];
+            double nmin,nmax;
+            discrete_number_bounds(thermal.g,cl.J/energy_unit,nmin,nmax);
+            double const Nmin=nmin*number_unit*cl.Gamma,Nmax=nmax*number_unit*cl.Gamma;
+            // Keep the already reconstructed input admissible to its existing
+            // roundoff tolerance, but never push it farther beyond a moment bound.
+            lower[s]=q[s]+d[s]*Kokkos::fmin(0.0,Nmin-out[5*s+4]);
+            upper[s]=q[s]+d[s]*Kokkos::fmax(0.0,Nmax-out[5*s+4]);
+        }
+        if(!project_leptonic_number_increments(q,projection_weight,thermal_active || electron,lower,upper)) {
+            if(trace)trace->phase=6;
+            return false;
+        }
+        // Apply only the projected increment. Re-forming (b+q)/d can erase
+        // the converged number when q nearly cancels the ordinary source b.
+        for(int s=0;s<4;++s) out[5*s+4]+=(q[s]-original_q[s])/d[s];
+        return true;
+    };
+    if(!project()) {
+        // A dilute species' energy and number can lie many orders below
+        // the LTE scaling floor. Resolve its balance on its actual moment
+        // scale before retrying the fixed-energy number projection.
+        for(int s=0;s<4;++s) for(int v=0;v<5;++v) {
+            int const a=5*s+v, ref=5*s+(v==4?4:0);
+            scale[a]=Kokkos::fmax(1.e-100,Kokkos::fmax(Kokkos::fabs(old[ref]),Kokkos::fabs(out[ref])));
+            x[a]=out[a]/scale[a];
+        }
+        if(!newton<20,true>(fun,x,residual,trace?&trace->nonlinear:nullptr) || !project()) return false;
     }
-    if(!project_leptonic_number_increments(q,projection_weight,thermal_active || electron,lower,upper)) {
-        if(trace)trace->phase=6;
-        return false;
-    }
-    for(int s=0;s<4;++s) out[5*s+4]=(b[s]+q[s])/d[s];
     for(int a=0;a<20;++a) x[a]=out[a]/scale[a];
     if(trace)trace->phase=4;
     double r[20]; if(!fun(x,r)) return false;
@@ -264,7 +291,7 @@ KOKKOS_INLINE_FUNCTION bool leptonic_lagged_update(
         double n[4],J[4];
         bool valid=true;
         for(int s=0;s<4;++s) {
-            valid=valid && trial[s].update(thermal.g,metric,base[s],eas[s],current+5*s);
+            valid=valid && trial[s].update(thermal.g,metric,base[s],eas[s],current+5*s,nullptr,decay.grey);
             if(!valid) break;
             m1_closure_t cl{base[s],metric};
             cl.update_closure(current[5*s],{current[5*s+1],current[5*s+2],current[5*s+3]},0,true);

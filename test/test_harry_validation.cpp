@@ -118,8 +118,15 @@ bool table_inside(state s) {
     if(get_harry_table_mode()) {
         auto const& h=harry::get_harry_device_handle();
         auto const& e=eos::get().get_eos<leptonic_eos_4d_t>();
-        double x[4]={std::log(s.rho*harry_density_ratio(e.get_baryon_mass())),std::log(s.T),s.ye,std::log(s.ymu)};
-        return h.cc[0].contains(x)&&h.cc[2].contains(x);
+        if (!(s.rho>0 && s.T>0 && s.ymu>=0 && std::isfinite(s.rho+s.T+s.ye+s.ymu))) return false;
+        double x[4]={std::log(s.rho*harry_density_ratio(e.get_baryon_mass())),std::log(s.T),s.ye,
+                     harry::device_handle::log_positive(s.ymu)};
+        for(int species=0;species<4;++species) {
+            auto const& t=h.cc[species];
+            if(t.above(0,x[0]) || t.above(1,x[1])) return false;
+            if(!t.below(0,x[0]) && !t.below(1,x[1]) && !t.contains(x)) return false;
+        }
+        return true;
     }
     auto const& h=weakhub::get_device_handle();
     return std::log(s.rho)>=h.logrho_min && std::log(s.rho)<=h.logrho_max
@@ -182,6 +189,7 @@ TEST_CASE("Cold released pair kernels and thermal photon EOS", "[.][cold_harry_p
     REQUIRE(eos4.get_c2p_eps_max()==get_param<double>("eos","eps_maximum"));
     bare.photon_pressure_at_1MeV=0;
     auto const& h=harry::get_harry_device_handle();
+    REQUIRE(table_inside({1.e14*nu_constants::RHOGF,.3,.1,.01}));
     REQUIRE_FALSE(table_inside({1.e14*nu_constants::RHOGF,149.,.1,.01}));
     REQUIRE_FALSE(table_inside({1.e14*nu_constants::RHOGF,20.,.005,.01}));
     REQUIRE_FALSE(table_inside({1.e14*nu_constants::RHOGF,20.,.1,.13}));
@@ -218,6 +226,25 @@ TEST_CASE("Cold released pair kernels and thermal photon EOS", "[.][cold_harry_p
         std::cout<<"PHOTON_TEST T="<<T<<" P_fraction="<<pg/p<<" cs2="<<cs<<" T_recovered="<<recovered<<"\n";
     }
 }
+TEST_CASE("Cold dense matter energy inversion", "[.][cold_dense_inversion]") {
+    auto const e=eos::get().get_eos<leptonic_eos_4d_t>();
+    int failures=0;
+    double worst=0;
+    for(double density:{1e13,1e14,5e14,6e14}) for(double fraction:{.01,.02}) {
+        for(int i=0;i<=70;++i) {
+            double T=.3+.01*i,rho=density*nu_constants::RHOGF,ye=.1,ymu=fraction;
+            double eps,cs,entropy,recovered=0;
+            eos_err_t err{};
+            e.press_eps_csnd2_entropy__temp_rho_ye_ymu_impl(eps,cs,entropy,T,rho,ye,ymu,err);
+            e.press_temp__eps_rho_ye_ymu_impl(recovered,eps,rho,ye,ymu,err);
+            double rel=std::abs(recovered/T-1);
+            if(!std::isfinite(rel) || rel>1e-6) ++failures;
+            worst=std::max(worst,rel);
+        }
+    }
+    std::cout<<"COLD_INVERSION failures="<<failures<<" states=568 worst_relative="<<worst<<"\n";
+    REQUIRE(failures==0);
+}
 TEST_CASE("Audit released ILD emission at matched matter states", "[.][released_ild_emission]") {
     auto eos4=eos::get().get_eos<leptonic_eos_4d_t>();
     auto const& hh=harry::get_harry_device_handle();
@@ -249,16 +276,27 @@ TEST_CASE("Harry versus historical rates closed-box evolution", "[.][harry_boxes
     bool const is_harry=get_harry_table_mode();
     auto const domain_harry=is_harry?harry::get_harry_device_handle():harry::device_handle{};
     std::vector<state> all;
-    for(double rho:{1e10,1e12,1e14}) for(double T:{3.,10.,30.})
+    bool const cold_boxes=std::getenv("GRACE_COLD_BOXES")!=nullptr;
+    grid cold_grid;
+    if(cold_boxes && is_harry) REQUIRE(harry_grid(domain_harry,cold_grid));
+    if(cold_boxes) {
+        for(double rho:{1e13,6e14}) for(double T:{.3,.5,1.}) for(double ym:{.01,.02})
+            all.push_back({rho*nu_constants::RHOGF,T,.1,ym});
+    } else for(double rho:{1e10,1e12,1e14}) for(double T:{3.,10.,30.})
     for(double ym:{.0005,.0006,.001,.05}) all.push_back({rho*nu_constants::RHOGF,T,.1,ym});
     int const rank=parallel::mpi_comm_rank(),ranks=parallel::mpi_comm_size();
     int const total=int(all.size())*2*2;std::vector<std::string> lines(total);
     bool const floor_only=std::getenv("GRACE_CC_FLOOR_ONLY")!=nullptr;
     char const* selected_id=std::getenv("GRACE_BOX_CASE_ID");
+    char const* wall_setting=std::getenv("GRACE_BOX_WALL_SECONDS");
+    double const time_budget=wall_setting?std::stod(wall_setting):240.;
+    REQUIRE(std::isfinite(time_budget));
+    REQUIRE(time_budget>0);
     std::ofstream out_file(output("boxes"));
     out_file<<"id,rho,T0,Ymu0,radiation,recipe,target_seconds,time_seconds,status,steps,rejections,T,Ye,Ymu,energy_error,Le_error,Lmu_error,residual,wall_seconds,last_rejection_reason,low_eta_clamped_kernel_builds_all_attempts,last_rejection_flags,last_eos_error_mask,last_source_phase,last_source_fit,last_trial_T,last_trial_Ye,last_trial_Ymu,face_species,relative_FD_slack,relative_FD_slack_rate\n";
     out_file.flush();
-    #pragma omp parallel for schedule(dynamic)
+    int incomplete=0;
+    #pragma omp parallel for schedule(dynamic) reduction(+:incomplete)
     for(int task=rank;task<total;task+=ranks) {
         int const recipe=task%2,rad=(task/2)%2,id=task/4;
         if(selected_id && id!=std::stoi(selected_id)) continue;
@@ -278,7 +316,12 @@ TEST_CASE("Harry versus historical rates closed-box evolution", "[.][harry_boxes
         double const change_limit=recipe==0?.02:.01;
         double u[20]{},out[20],ut[10]{},ot[10]{},t=0,h=change_limit*5e-8,eps=internal_energy(e,s),maxres=0;
         // Identical initial radiation moments across solver quadrature orders.
-        grid g;g.init(32,std::max(s.T,muon_mass/3));
+        grid g;
+        if(cold_boxes && is_harry) {
+            // At low T a different quadrature can give an initial mean below
+            // the first released energy bin, even for a thermal spectrum.
+            g=cold_grid;
+        } else g.init(32,std::max(s.T,muon_mass/3));
         if(rad) for(int a=0;a<4;++a) for(int j=0;j<g.n;++j) {
             double const f=occupation(g.e[j]/s.T);
             u[5*a]+=g.w[j]*g.e[j]*f*energy_unit;u[5*a+4]+=g.w[j]*f*number_unit;
@@ -305,7 +348,7 @@ TEST_CASE("Harry versus historical rates closed-box evolution", "[.][harry_boxes
         m1_prims_array_t base[4]{},pt[2]{};m1_eas_array_t eas[4]{},et[2]{};
         for(double target:{1e-8,1e-7,1e-6,1e-5,1e-4,1e-3,1e-2}) {
             while(!status && t<target*(1-1e-13)) {
-                if(std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count()>240) {status=6;break;}
+                if(std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count()>time_budget) {status=6;break;}
                 if(steps+rejected>50000) {status=2;break;}
                 double eps_rad[NUMSPECIES]{};
                 for(int a=0;a<4;++a) if(u[5*a+4]>0)
@@ -375,7 +418,7 @@ TEST_CASE("Harry versus historical rates closed-box evolution", "[.][harry_boxes
                         for(int a=0;a<4;++a) {
                             dn[a]=(eas[a][ETANL]-eas[a][KANL]*u[5*a+4])*time_unit/number_unit;
                             dJ[a]=(eas[a][ETAL]-eas[a][KAL]*u[5*a])*time_unit/energy_unit;
-                            fitted &= reconstruct(g,u[5*a+4]/number_unit,u[5*a]/energy_unit,f[a],nullptr,shape[a]);
+                            fitted &= reconstruct(g,u[5*a+4]/number_unit,u[5*a]/energy_unit,f[a],nullptr,decay.grey?shape[a]:nullptr);
                         }
                         if(fitted) {
                             auto add=[&](sources p,int a,int b){
@@ -514,11 +557,13 @@ TEST_CASE("Harry versus historical rates closed-box evolution", "[.][harry_boxes
             }
             record(target);
         }
+        if(status || std::abs(t-.01)>1e-14) ++incomplete;
         lines[task]=row.str();
         #pragma omp critical(grey_box_output)
         { out_file<<lines[task];out_file.flush(); }
     }
     REQUIRE(out_file.good());
+    if(cold_boxes) REQUIRE(incomplete==0);
 }
 
 
@@ -554,8 +599,10 @@ std::string ablation_bounds(leptonic_eos_4d_t const& eos,state s,
     if(new_rates) {
         for(int species:{0,2}) {
             auto const& t=h.cc[species]; std::string const p=species==0?"CCe_":"CCmu_";
-            bound(std::log(s.rho*harry_density_ratio(eos.get_baryon_mass())),t.axes[0](0),t.axes[0](t.size[0]-1),p+"lnrho");
-            bound(std::log(s.T),t.axes[1](0),t.axes[1](t.size[1]-1),p+"lnT");
+            double const r=std::log(s.rho*harry_density_ratio(eos.get_baryon_mass())),lt=std::log(s.T);
+            if(t.above(0,r)) flags+=p+"lnrho_high|";
+            if(t.above(1,lt)) flags+=p+"lnT_high|";
+            if(t.below(0,r) || t.below(1,lt)) continue;
             bound(s.ye,t.axes[2](0),t.axes[2](t.size[2]-1),p+"Ye");
             bound(std::log(s.ymu),t.axes[3](0),t.axes[3](t.size[3]-1),p+"lnYmu");
         }

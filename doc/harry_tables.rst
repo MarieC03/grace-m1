@@ -27,9 +27,21 @@ set ``eos.leptonic.add_photon_gas: true`` for LTE photon pressure,
 specific energy and entropy. The option defaults to false for existing
 EOS combinations, which can already contain photons. The photon free
 energy is independent of charge and leaves the lepton chemical potentials
-unchanged. Use ``eos.tabulated_eos.interpolation: linear`` with the
-13 November SFHo lepton file. At 1e11 g/cm3, 20 MeV, Ye = 0.1 and
-Ymu = 0.0005 its Hermite free-energy interpolant yields a nonmonotonic
+unchanged. The 13 November SFHo lepton file is unsuitable for cold,
+dense stellar evolution even with linear interpolation. Its native
+electron specific energy decreases across some temperature intervals,
+making temperature recovery from energy ambiguous. For cold SFHo
+tests use the electron-free baryon table with the photon-inclusive
+ken_v3 lepton EOS, electron contributions enabled and
+``eos.leptonic.add_photon_gas: false``. The choice of lepton EOS changes
+the chemical potentials used in charged-current detailed balance.
+The ken_v3 SFHo EOS spans Ymu = 0.0005 to 0.2. The active November 23
+muon CC table ends at Ymu = 0.1 and T = 100 MeV. Cold closed boxes
+starting with zero neutrinos at 1 MeV can also require many rejected
+source steps even inside both tables. A short cold-star evolution and
+small conservation errors alone do not establish head-on coverage.
+At 1e11 g/cm3, 20 MeV, Ye = 0.1 and
+Ymu = 0.0005 the 13 November Hermite free-energy interpolant yields a nonmonotonic
 specific energy and an ambiguous temperature. The native muon entropy
 also disagrees with the ideal-gas reference in this regime. The linear
 interpolant still uses the supplied entropy and chemical potentials.

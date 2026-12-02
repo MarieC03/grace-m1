@@ -953,6 +953,23 @@ grace::leptonic_eos_4d_t read_leptonic_4d_table()
     // DD2 / BHBlp tables the baryon table already includes electrons,
     // so this must stay false to avoid double-counting.
     bool const add_ele = grace::get_param<bool>("eos","leptonic","add_ele_contribution") ;
+    if (add_photons && add_ele) {
+        // In dilute, nondegenerate matter at T >> m_e the electron-positron
+        // pressure is 7/4 P_gamma. A photon-inclusive column gives 11/4.
+        auto const lt = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), bt._logT);
+        double const pg1 = (COMPOSE_units/GEOM_units).pressure * std::pow(std::acos(-1.),2)
+                         / (45*std::pow(197.3269804,3));
+        int photon_nodes = 0;
+        for (int j=0; j<ntemp; ++j) {
+            double const T = std::exp(native_lepton_grid ? logtemp10[j] : lt(j));
+            if (T < 5 || T > 15 || std::abs(h_ele(0,j,0,0)) > .1*T) continue;
+            double const pe = h_ele(0,j,0,leptonic_eos_4d_t::TABPRESS_E_MINUS)
+                            + h_ele(0,j,0,leptonic_eos_4d_t::TABPRESS_E_PLUS);
+            if (std::abs(pe/(pg1*std::pow(T,4)) - 2.75) < .05) ++photon_nodes;
+        }
+        if (photon_nodes >= 2)
+            ERROR("Electron table already includes photon pressure at dilute relativistic nodes. Set eos.leptonic.add_photon_gas to false.");
+    }
     // The table is read signed either way (step 1); false = interpolate in log (step 7b).
     bool const log_press = !grace::get_param<bool>("eos","tabulated_eos","linear_pressure") ;
 

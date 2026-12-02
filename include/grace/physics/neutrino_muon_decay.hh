@@ -337,7 +337,7 @@ KOKKOS_INLINE_FUNCTION bool leptonic_transport_opacities(kernel const& thermal,
     for(int s=0;s<4;++s) {
         opacity[s]=0;
         if(!decay && !electron && s<2) continue;
-        if(!reconstruct(thermal.g,n[s],J[s],f[s],diag,shape[s])) {
+        if(!reconstruct(thermal.g,n[s],J[s],f[s],diag,decay && decay->grey?shape[s]:nullptr)) {
             if(diag) diag->species=s;
             return false;
         }
