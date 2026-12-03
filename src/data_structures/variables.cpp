@@ -191,9 +191,9 @@ variable_list_impl_t::variable_list_impl_t()
     // allocate staging buffers for timestepper 
     auto tstepper = get_param<std::string>("evolution","time_stepper") ; 
     int n_staging_bufs{0} ;  
-    if ( tstepper == "rk3" or tstepper == "imex222" or tstepper=="rk4") { 
+    if ( tstepper == "rk3" or tstepper == "imex_split" or tstepper == "imex222" or tstepper=="rk4") {
         n_staging_bufs = 1 ; 
-    } else if ( tstepper == "imex232" ) {
+    } else if ( tstepper == "imex232" or tstepper == "imex_split2" ) {
         n_staging_bufs = 2 ;
     } else if ( tstepper == "imex333" or tstepper == "imex343" ) {
         n_staging_bufs = 3 ;

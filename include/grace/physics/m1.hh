@@ -384,13 +384,6 @@ struct m1_equations_system_t
         // INCLUDING ghosts, on every one of the 4 imex222 auxiliary passes)
         // produced only cl.J/cl.Gamma, which fed a mean-energy local left over
         // from the old atmosphere treatment and was never stored anywhere.
-        // rescale if superluminal
-        if ( cl.F >= cl.E ) {
-            double fact = 0.9999 * cl.E / cl.F ;
-            this->_state(VEC(i,j,k),m1_fradx_idx<ispec>(),q) *= fact ;
-            this->_state(VEC(i,j,k),m1_frady_idx<ispec>(),q) *= fact ;
-            this->_state(VEC(i,j,k),m1_fradz_idx<ispec>(),q) *= fact ;
-        }
         // Set atmosphere / excision
         double r = rtp[0] ;
         bool excise = excision_params.excise_by_radius
@@ -446,6 +439,13 @@ struct m1_equations_system_t
             this->_state(VEC(i,j,k),m1_frady_idx<ispec>(),q) = 0.0 ;
             this->_state(VEC(i,j,k),m1_fradz_idx<ispec>(),q) = 0.0 ;
             this->_state(VEC(i,j,k),m1_nrad_idx<ispec>(),q)  = sg * N_atmo ;
+        } else if (cl.F > 0.0 && cl.F >= cl.E) {
+            // Only rescale retained moments. A rejected stage may have E <= 0
+            // and zero flux, in which case E/F is undefined.
+            double const factor = 0.9999 * cl.E / cl.F ;
+            this->_state(VEC(i,j,k),m1_fradx_idx<ispec>(),q) *= factor ;
+            this->_state(VEC(i,j,k),m1_frady_idx<ispec>(),q) *= factor ;
+            this->_state(VEC(i,j,k),m1_fradz_idx<ispec>(),q) *= factor ;
         }
     }
 

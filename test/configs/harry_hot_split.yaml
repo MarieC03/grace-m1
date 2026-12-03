@@ -1,0 +1,271 @@
+# External SFHo regression. See test/check_hot_split.py for instructions.
+IO:
+  diagnostic_output_every: 40
+  do_initial_output: true
+  hdf5_chunk_size: 8192
+  hdf5_compression_level: 0
+  info_output_every: 1
+  info_output_max_reductions:
+  - rho
+  - temperature
+  - ye
+  - ymu
+  - c2p_err
+  info_output_min_reductions:
+  - alp
+  - ye
+  - ymu
+  info_output_norm2_reductions:
+  - z4c_H
+  log_output_base_directory: ./logs
+  output_extra_quantities: true
+  output_use_hdf5: true
+  performance_metric: both
+  plane_surface_output_cell_variables:
+  - metric
+  - hydro
+  - m1
+  - rates
+  - cons
+  - diagnostics
+  - pair_transport_kappa1
+  - pair_transport_kappa2
+  - pair_transport_kappa3
+  - pair_transport_kappa4
+  - pair_transport_kappa5
+  - pair_residual
+  - pair_active
+  - pair_mu_mu
+  - decay_equilibrium_charge_defect
+  - m1_br_reject
+  - m1_implicit_err
+  plane_surface_output_every: -1
+  scalar_output_base_directory: ./output_scalar
+  scalar_output_every: 1
+  scalar_output_integral:
+  - dens
+  - ye_star
+  - ymu_star
+  - Nrad1
+  - Nrad2
+  - Nrad3
+  - Nrad4
+  scalar_output_minmax:
+  - rho
+  - press
+  - temperature
+  - ye
+  - ymu
+  - alp
+  - Bvec[0]
+  - Bvec[1]
+  - Bvec[2]
+  - Bdiv
+  - c2p_err
+  - mu_e
+  - mu_mu
+  - mu_p
+  - mu_n
+  - mu_delta_npe
+  - mu_delta_npmu
+  - eta_nu1
+  - eta_nu2
+  - eta_nu3
+  - eta_nu4
+  - eta_nu5
+  - Erad1
+  - Erad2
+  - Erad3
+  - Erad4
+  - Erad5
+  - Nrad1
+  - Nrad2
+  - Nrad3
+  - Nrad4
+  - Nrad5
+  - betaeq_err
+  - optd1
+  - optd2
+  - m1_implicit_res
+  - m1_heatcool
+  - m1_lepton_source
+  - m1_muon_source
+  - pair_transport_kappa1
+  - pair_transport_kappa2
+  - pair_transport_kappa3
+  - pair_transport_kappa4
+  - pair_transport_kappa5
+  - pair_residual
+  - pair_active
+  - pair_mu_mu
+  - decay_equilibrium_charge_defect
+  - m1_br_reject
+  - m1_implicit_err
+  scalar_output_norm2:
+  - z4c_H
+  - Bdiv
+  sphere_surface_output_base_directory: ./output_spheres
+  sphere_surface_output_cell_variables:
+  - m1
+  - hydro
+  sphere_surface_output_every: 8000
+  surface_output_base_directory: ./output_surface
+  volume_output_base_directory: ./output_volume
+  volume_output_cell_variables:
+  - hydro
+  - m1
+  - metric
+  volume_output_every: -1
+amr:
+  fmr_boxes: []
+  initial_refinement_level: 1
+  max_refinement_level: 1
+  n_fmr_boxes: 0
+  n_ghostzones: 4
+  npoints_block_x: 16
+  npoints_block_y: 16
+  npoints_block_z: 16
+  reflection_symmetries:
+    x: true
+    y: true
+    z: true
+  regrid_every: -1
+  xmax: 8.0
+  xmin: 0.0
+  ymax: 8.0
+  ymin: 0.0
+  zmax: 8.0
+  zmin: 0.0
+checkpoints:
+  checkpoint_at_startup: false
+  checkpoint_at_termination: false
+  checkpoint_dir: ./checkpoints
+  interval_kind: walltime
+  max_n_checkpoints: 3
+  walltime_interval: 2.0
+coordinate_system:
+  mass_scale: 1.0
+eos:
+  eos_type: leptonic
+  eps_maximum: 1000000000.0
+  leptonic:
+    add_ele_contribution: true
+    add_photon_gas: false
+    dilute_muon_suppression: false
+    table_filename: ./sfho_leptons_noele_0-5ye_ken_v3.h5
+  tabulated_eos:
+    cold_table_filename: ./cold_sfho_tmin.grace
+    linear_pressure: false
+    table_filename: ./sfho_compose_noele_0-5ye.h5
+    table_format: compose
+evolution:
+  cfl_factor: 0.2
+  final_iteration: 6
+  final_time: 1015.20102478373
+  final_walltime: 10.0
+  force_unit_wavespeed: true
+  termination_condition: iteration
+  time_stepper: imex_split
+grmhd:
+  Avec_ID:
+    A_n: 2
+    Bmax_target: 1.197285252143398e-05
+    cutoff_fact: 0.04
+    cutoff_var: press
+    is_binary: false
+    radius_1: 8
+  B_field_initialization: from_Avec
+  atmosphere:
+    rho_fl: 1.0e-14
+    temp_fl: 0.1
+  c2p:
+    entropy_backup_trigger: failure
+    max_lorentz: 50
+    tolerance: 1e-10
+    use_c2p_entropy_backup: true
+  id_type: hot_tov
+  tov:
+    dr: 1e-3
+    hot_temperature: 20.0
+    press_floor: 1e-13
+    rho_c: 0.001216
+    rho_cut: 1e-6
+m1:
+  atmosphere:
+    E_fl: 1.0e-16
+    N_fl: 1.0e-14
+    r_damping: 50.0
+  backreaction:
+    enabled: true
+  eas:
+    beta_decay: true
+    betaeq_partial_e_fallback: false
+    betaeq_policy: 'off'
+    bremsstrahlung: true
+    dilute_muon_cc_target: true
+    fermi_fofc: true
+    guo_response_table: ./S_Table_Tv.dat
+    harry_decay_source: table
+    kinds:
+    - neutrino_weakhub
+    leptonic_block_jacobian: true
+    muon_decay: true
+    muon_decay_kernel_cache: true
+    muon_decay_kernel_order: 16
+    muon_decay_treatment: spectral
+    pair_annihilation: true
+    pair_plasmon_model: transverse_mass
+    pair_quadrature_order: 16
+    pair_trace_iterations: 6
+    pair_treatment: evolved
+    plasmon_decay: false
+    tau_policy: none
+    temperature_correction: false
+    temperature_correction_emission: false
+    thermal_pair_kernel_cache: true
+    weakhub_format: auto
+    weakhub_table: ./BNSrangeSFHomuonic_350mev16bins_ESepannILD_CCnostim_noFF_20261123_Weakhub_ln.h5
+    weakhub_table_content: none
+  id_type: zero
+mhd_diagnostics:
+  compute_energy_every: 400
+  compute_other_diagnostics_every: 400
+name: harry_spectral_ab
+nan_check:
+  action: abort
+  check_before_first_step: true
+  check_every: 200
+  enabled: true
+outflows:
+  detector_names:
+  - det_030
+  - det_050
+  - det_100
+  - det_200
+spherical_surfaces:
+  n_surfaces: 4
+  spherical_detectors:
+  - name: det_030
+    radius: 30
+    resolution: 91
+  - name: det_050
+    radius: 50
+    resolution: 91
+  - name: det_100
+    radius: 100
+    resolution: 91
+  - name: det_200
+    radius: 200
+    resolution: 91
+system:
+  console_log_level: info
+  file_log_level: info
+  flush_logs_based_on_severity: true
+  flush_severity_level: info
+  n_device_streams: 4
+z4c:
+  eps_diss: 0.3
+  eta: 1.67
+  eta_damp_radius: 50.0
+  kappa_1: 0.04
+  kappa_damp_radius: 50.0

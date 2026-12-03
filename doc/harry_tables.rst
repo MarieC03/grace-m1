@@ -168,6 +168,91 @@ the bottom up. A constant occupation gives the maximum mean energy of a
 positive-temperature Fermi spectrum. The limiter can correct a shared flux.
 An IMEX stage can also leave this domain through its source combination.
 
+For stiff hot-star tests, an experimental split update is available::
+
+   evolution:
+     time_stepper: imex_split
+
+In ``imex232``, the second stage adds approximately 2.414 times the first
+implicit exchange to its transport predictor. In a loss-only cell this
+can exhaust the incoming radiation when the first solve removes more than
+41.4 percent. The atmosphere reset then replaces both moments and zeros
+the flux. A positive mean can also exceed the spectral fit range. For the
+November 23 grid the largest positive-temperature mean is 296.16 MeV,
+the ratio of the third and second quadrature moments for constant occupation.
+
+``imex_split`` advances collisions and matter feedback for half a timestep,
+advances transport for the full timestep with SSPRK3, then repeats the
+collision half step with refreshed matter. Both collision solves use
+backward Euler with matter frozen during the solve. The coupled update is
+first order in time. Check timestep convergence of composition and fluxes,
+particularly in opaque matter. The same spectral bounds, atmosphere floors
+and table domains apply.
+
+Both split steppers are GRACE operator compositions. Neither has an ARS
+Runge--Kutta tableau. They use the ordering of Strang splitting. Increasing
+``evolution.split_source_substeps`` from its default of one subdivides each
+collision half step while keeping the transport CFL fixed.
+
+The experimental five-species alternative uses the same transport step::
+
+   evolution:
+     time_stepper: imex_split2
+     split_source_substeps: 1
+     cfl_factor: 0.2
+
+For each collision interval of duration h, form C from two refreshed
+backward Euler steps of h/2 and F from four of h/4. Accept
+``F + theta (F - C)`` with one weight for all radiation and matter changes.
+The full correction cancels the leading local error on smooth trajectories.
+Both paths use even counts because the lagged grey mean energy can alternate
+around its fixed point. An earlier one-step versus two-step extrapolation
+amplified that oscillation. The even choice is empirical and has no general
+stability guarantee.
+
+The correction is bounded relative to the fine-path energy and number
+scales. A failed composition or radiation admissibility check selects F.
+The radiation check uses the velocity from the last fine input. Ordinary
+primitive recovery and table restrictions still apply. Floors, limiting,
+stiff initial layers and interpolation can reduce the observed order.
+There are twelve implicit solves per transport step at the default substep
+count, compared with two for ``imex_split``. Use a five-species build with
+pair kernels, evolving matter and without the photon transport species.
+The EOS photon gas is independent of this build choice.
+
+The optional ``harry_validation`` filters ``[harry_time_reference]`` and
+``[harry_smooth_order]`` use a real Harry setup with table decay. An
+adaptive RK4 integration evaluates the same instantaneous rate model in
+stationary matter, eliminating matter using the conserved totals. This
+checks the time discretization independently of the implicit solve.
+It shares microphysics and omits transport. The smooth test measures the
+order on a populated trajectory. A star also needs fixed-grid timestep
+refinement. In profiling builds use ``accepted_split_rank*.dat`` for the
+accepted extrapolated exchanges. The ordinary source budget includes trials.
+
+The external regression in ``test/configs/harry_hot_split.yaml`` runs
+six steps of a compact 20 MeV star at spacing 0.25 and CFL 0.2. Follow
+the instructions in ``test/check_hot_split.py`` to check the raw stages,
+composition and integrated lepton numbers. For the extrapolated regression
+change the stepper to ``imex_split2`` and use ``--z4 --split2``.
+
+On the production Z4/WENOZ grid at code time 0.3 (about 1.48 microseconds),
+the loss in mass-weighted muon fraction was 8.33e-5 for ``imex_split``
+and 8.75e-5 for ``imex_split2``, both at CFL 0.2. The 48- and 96-step
+first-order runs gave 8.80e-5 and 8.77e-5. Linear extrapolation gives
+8.73e-5. ARS232 gave only 5.07e-5 at CFL 0.1 and failed at 0.2.
+On a compact grid the ARS error changed sign and magnitude with refinement.
+Replacing only the radiation spectrum used for the second opacity average
+in a diagnostic build removed most of that discrepancy. A lagged grey
+opacity can amplify errors in the predicted radiation mean even when both
+lepton families are conserved.
+
+The smooth source test measured orders 1.00 and 1.96 for the two split
+methods. The stiff hot start did not show uniform second-order convergence.
+The extrapolated method took about twice the wall time per full step in
+this CPU example. Recheck convergence over the times, resolutions and
+thermodynamic range of the intended application.
+
 Harry charged-current grey averages always obtain the evolved fluid-frame
 radiation mean energies, even when temperature_correction is false. That
 switch controls the historical multiplicative prescription; Harry's provider

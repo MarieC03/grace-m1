@@ -7,6 +7,7 @@
 #include <grace/system/mpi_runtime.hh>
 #include <grace/system/kokkos_runtime.hh>
 #include <grace/physics/eas_harry_rates.hh>
+#include <grace/evolution/split_extrapolation.hh>
 #include <grace/physics/eas_kinds.hh>
 #include <grace/physics/harry_pair_kernels.hh>
 #include <grace/physics/eos/eos_storage.hh>
@@ -22,6 +23,7 @@
 #include <sstream>
 #include <vector>
 #include <algorithm>
+#include <cmath>
 using namespace grace;
 using namespace grace::pairs;
 namespace grace { void initialize_loggers(); }
@@ -137,6 +139,7 @@ bool table_inside(state s) {
 
 }
 namespace { std::string ablation_bounds(leptonic_eos_4d_t const&,state,bool,harry::device_handle const&); }
+#include "harry_time_reference.inc"
 namespace {
 // Identify an outgoing trajectory only when its accepted state is already
 // at the face to source-solver precision. A distant rejected Newton probe

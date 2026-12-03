@@ -30,6 +30,8 @@
 #include <limits>
 
 #include <grace/evolution/evolve.hh>
+#include <grace/evolution/split_extrapolation.hh>
+#include <algorithm>
 #include <grace/evolution/refluxing.hh>
 #include <grace/evolution/auxiliaries.hh>
 #include <grace/evolution/evolution_kernel_tags.hh>
@@ -157,6 +159,35 @@ void evolve_impl() {
     //amr::apply_boundary_conditions(state) ;
     Kokkos::deep_copy(state_p, state) ;
     grace::deep_copy(sstate_p, sstate) ;
+#if defined(GRACE_LEPTON_PROFILE) && GRACE_M1_NU_SPECIES == 5 && !defined(GRACE_FREEZE_HYDRO)
+    // Optional CPU validation input for the stationary hot-star reference.
+    // Use interior volume and conserved mass on the actual AMR hierarchy.
+    if(t==0 && std::getenv("GRACE_WRITE_INITIAL_SHELLS")) {
+        Kokkos::fence();
+        double bins[385][6]{};
+        for(int q=0;q<nq;++q)
+        for(int i=ngz;i<nx+ngz;++i)
+        for(int j=ngz;j<ny+ngz;++j)
+        for(int k=ngz;k<nz+ngz;++k) {
+            double const D=state(i,j,k,DENS_,q);
+            if(!(D>0)) continue;
+            double const mass=D/(idx(0,q)*idx(1,q)*idx(2,q));
+            double const rho=aux(i,j,k,RHO_,q)/nu_constants::RHOGF;
+            double const T=aux(i,j,k,TEMP_,q);
+            int const b=T<19.99 ? 384 : std::clamp(int(96*(std::log10(rho)-11)),0,383);
+            metric_array_t metric;
+            FILL_METRIC_ARRAY(metric,state,q,i,j,k);
+            double const values[]={1.,rho,metric.alp(),state(i,j,k,YESTAR_,q)/D,
+                                   state(i,j,k,YMUSTAR_,q)/D,T};
+            for(int v=0;v<6;++v) bins[b][v]+=mass*values[v];
+        }
+        std::ofstream file("initial_shells_rank"+std::to_string(parallel::mpi_comm_rank())+".dat");
+        for(auto const& bin:bins) {
+            for(double value:bin) file<<std::setprecision(17)<<value<<' ';
+            file<<'\n';
+        }
+    }
+#endif
     // Reset per-step c2p diagnostics once per timestep. C2P_DENS_ERR_ is a
     // signed mass-error accumulator; C2P_ERR_ holds a packed bit-pattern of
     // c2p failure modes (sticky-OR'd over the RK substages in grmhd.hh's
@@ -228,7 +259,7 @@ void evolve_impl() {
     auto imex_explicit = [&] ( double c
                              , var_array_t& nw, var_array_t& od
                              , staggered_variable_arrays_t& snw, staggered_variable_arrays_t& sod
-                             , bool last, auto&& hook ) {
+                             , bool last, auto&& hook, bool collision_next=false ) {
         ++explicit_stage;
         trace_stage(od,"explicit-input",explicit_stage,c);
         advance_substep<eos_t>(t,dt,c,nw,od,snw,sod) ;
@@ -240,11 +271,11 @@ void evolve_impl() {
         trace_stage(nw,"explicit-before-aux",explicit_stage,c);
         if ( last ) compute_auxiliary_quantities<eos_t>(nw, snw, aux) ;
         else {
-            // ARS232 R1/R2 feed only the implicit solve. It needs ordinary EAS
+            // A stage feeding only the implicit solve needs ordinary EAS
             // and pair material, but builds its own collision kernels. The next
             // explicit flux and eikonal update use fresh post-implicit opacities.
             compute_auxiliary_quantities<eos_t>(nw, snw, aux, /*clamp_to_atmo=*/false,
-                                                 /*compute_pair_transport=*/tstepper!="imex232") ;
+                                                 /*compute_pair_transport=*/tstepper!="imex232" && !collision_next) ;
         }
         trace_stage(nw,"explicit-after-aux",explicit_stage,c);
     } ;
@@ -282,42 +313,191 @@ void evolve_impl() {
         amr::apply_boundary_conditions(state,sstate,state_p,sstate_p,dt,1.0) ;
         enforce_algebraic_constraints_after_bc(state) ;
         compute_auxiliary_quantities<eos_t>(state, sstate, aux) ;
-    } else if (tstepper == "rk3" ) {
-        // step 1: state_p -> u^1 = u^n + dt L( u^n )
-        advance_substep<eos_t>(
-            t,dt,1.0,
-            state_p,state,
-            sstate_p,sstate) ;
-        amr::apply_boundary_conditions(state_p,sstate_p,state,sstate,dt,1.0) ;
-        enforce_algebraic_constraints_after_bc(state_p) ;
-        compute_auxiliary_quantities<eos_t>(state_p, sstate_p, aux, /*clamp_to_atmo=*/false) ;
-        // Allocate state_pp and sstate_pp
-        auto state_pp  = grace::variable_list::get().getstagingbuffer()[0] ;
-        auto sstate_pp = grace::variable_list::get().getstagstagingbuffer()[0];
-        // step 2: state_pp = 3/4 u^n + 1/4 u^1
-        linop_apply(state_pp,state,state_p,
-                    sstate_pp,sstate,sstate_p, 0.75, 0.25) ;
+    } else if (tstepper == "rk3" || tstepper == "imex_split" || tstepper == "imex_split2") {
+        // Bracket SSPRK3 transport with backward Euler collision half steps.
+        // Each exchange includes matter feedback exactly once. Symmetric placement
+        // still gives first-order source accuracy because each solve freezes matter.
+        bool const split = tstepper != "rk3" && m1_is_active();
+        bool const extrapolate = tstepper == "imex_split2";
+        unsigned const repeats=split ? parser["evolution"]["split_source_substeps"].as<unsigned>() : 1;
+        double const h=0.5/repeats;
+        auto& second = variable_list::get().getstagingbuffer()[0];
+        auto& ssecond = variable_list::get().getstagstagingbuffer()[0];
+        auto collision_step = [&] (bool last,bool transport_next) {
+            ++implicit_stage;
+            trace_stage(state_p,"implicit-input",implicit_stage,h);
+            if (!extrapolate) {
+                advance_implicit_substep<eos_t>(t,dt,h,state,state_p,sstate,sstate_p);
+            } else {
+#if defined(GRACE_M1_PAIR_KERNELS) && GRACE_M1_NU_SPECIES == 5 && !defined(GRACE_FREEZE_HYDRO) && !defined(GRACE_M1_PHOTONS)
+                // The transport staging buffer is free on both sides of SSPRK3.
+                auto& mid = variable_list::get().getstagingbuffer()[1];
+                auto& smid = variable_list::get().getstagstagingbuffer()[1];
+                auto const cells = Kokkos::MDRangePolicy<Kokkos::Rank<GRACE_NSPACEDIM+1>,default_execution_space>(
+                    {VEC(0,0,0),0},{VEC(nx+2*ngz,ny+2*ngz,nz+2*ngz),nq});
+#if defined(GRACE_M1_PHYSICS_OUTPUT) || defined(GRACE_LEPTON_PROFILE)
+                // Trial sources must not be counted as accepted heating or lepton exchange.
+                var_array_t saved("split_source_totals",VEC(nx+2*ngz,ny+2*ngz,nz+2*ngz),4,nq);
+#endif
+#ifdef GRACE_M1_PHYSICS_OUTPUT
+                Kokkos::parallel_for("save_split_totals",cells,KOKKOS_LAMBDA(VEC(int i,int j,int k),int q) {
+                    int const diag[]={M1_HEATCOOL_,M1_LEPTON_SOURCE_,M1_MUON_SOURCE_};
+                    for(int a=0;a<3;++a) saved(VEC(i,j,k),a,q)=aux(VEC(i,j,k),diag[a],q);
+                });
+#endif
+                // Compare two and four refreshed backward Euler steps. An odd
+                // coarse path can reverse a stiff grey mean-energy perturbation
+                // while an even fine path preserves its sign. Extrapolating
+                // across those signs amplified the perturbation in hot matter.
+                // Both first solves use the same incoming auxiliary quantities.
+                advance_implicit_substep<eos_t>(t,dt,h/2,second,state_p,ssecond,sstate_p);
+                advance_implicit_substep<eos_t>(t,dt,h/4,mid,state_p,smid,sstate_p);
+                compute_auxiliary_quantities<eos_t>(second,ssecond,aux,false,false);
+                advance_implicit_substep<eos_t>(t,dt,h/2,state,second,sstate,ssecond);
+                Kokkos::deep_copy(second,state);
+                for(int step=1;step<4;++step) {
+                    auto& in=step%2 ? mid : state;
+                    auto& sinput=step%2 ? smid : sstate;
+                    auto& out=step%2 ? state : mid;
+                    auto& sout=step%2 ? sstate : smid;
+                    compute_auxiliary_quantities<eos_t>(in,sinput,aux,false,false);
+                    advance_implicit_substep<eos_t>(t,dt,h/4,out,in,sout,sinput);
+                }
+                auto const beos=eos::get().get_eos<eos_t>();
+                auto const envelope=m1_equations_system_t::initialized_harry_table().envelope;
+                Kokkos::parallel_for("limited_collision_extrapolation",cells,
+                    KOKKOS_LAMBDA(VEC(int i,int j,int k),int q) {
+                    auto const fine=[&](int v){return state(VEC(i,j,k),v,q);};
+                    auto const delta=[&](int v){return fine(v)-second(VEC(i,j,k),v,q);};
+                    auto const start=[&](int v){return state_p(VEC(i,j,k),v,q);};
+                    double const D=fine(DENS_);
+                    metric_array_t metric;
+                    FILL_METRIC_ARRAY(metric,state,q,VEC(i,j,k));
+                    // The difference of the two first-order maps is O(h^2).
+                    // Bound corrections to a quarter of each positive scale.
+                    // One common factor preserves both families and four-momentum.
+                    double theta=D>0 && Kokkos::fabs(D-start(DENS_))<=1.e-13*D ? 1. : 0.;
+                    auto const limit=[&](int v) {
+                        theta=limit_split_weight(theta,fine(v),second(VEC(i,j,k),v,q));
+                    };
+                    limit(TAU_);
+                    for(int s=0;s<5;++s) {
+                        int const off=s*GRACE_N_M1_VARS;
+                        limit(ERAD1_+off);
+                        limit(NRAD1_+off);
+                    }
+                    auto const trial=[&](int v){return fine(v)+theta*delta(v);};
+                    if(theta>0) {
+                        double const ye=trial(YESTAR_)/D,ym=trial(YMUSTAR_)/D;
+                        if(!(ye>=beos.get_c2p_ye_min() && ye<=beos.get_c2p_ye_max() &&
+                             ym>=beos.get_c2p_ymu_min() && ym<=beos.get_c2p_ymu_max() &&
+                             ye+ym>=beos.get_c2p_yp_min() && ye+ym<=beos.get_c2p_yp_max())) theta=0;
+                    }
+                    for(int s=0;s<5 && theta>0;++s) {
+                        int const off=s*GRACE_N_M1_VARS;
+                        m1_prims_array_t p{};
+                        p[ERADL]=trial(ERAD1_+off)/metric.sqrtg();
+                        p[NRADL]=trial(NRAD1_+off)/metric.sqrtg();
+                        p[FXL]=trial(FRADX1_+off)/metric.sqrtg();
+                        p[FYL]=trial(FRADY1_+off)/metric.sqrtg();
+                        p[FZL]=trial(FRADZ1_+off)/metric.sqrtg();
+                        p[ZXL]=aux(VEC(i,j,k),ZVECX_,q);
+                        p[ZYL]=aux(VEC(i,j,k),ZVECY_,q);
+                        p[ZZL]=aux(VEC(i,j,k),ZVECZ_,q);
+                        if(!pairs::fermi_moments_admissible(p,metric,s==4?2.:1.,envelope)) theta=0;
+                    }
+                    if(theta>0) {
+                        int const matter[]={TAU_,SX_,SY_,SZ_,YESTAR_,YMUSTAR_};
+                        for(int v:matter) state(VEC(i,j,k),v,q)=trial(v);
+                        for(int s=0;s<5;++s) {
+                            int const rad[]={ERAD1_,FRADX1_,FRADY1_,FRADZ1_,NRAD1_};
+                            for(int a:rad) {
+                                int const v=a+s*GRACE_N_M1_VARS;
+                                state(VEC(i,j,k),v,q)=trial(v);
+                            }
+                        }
+                    }
+#ifdef GRACE_LEPTON_PROFILE
+                    saved(VEC(i,j,k),3,q)=theta;
+#endif
+#ifdef GRACE_M1_PHYSICS_OUTPUT
+                    int const diag[]={M1_HEATCOOL_,M1_LEPTON_SOURCE_,M1_MUON_SOURCE_};
+                    int const var[]={TAU_,YESTAR_,YMUSTAR_};
+                    for(int a=0;a<3;++a) aux(VEC(i,j,k),diag[a],q)=saved(VEC(i,j,k),a,q)
+                        +(D>0?(fine(var[a])-start(var[a]))/D:0.);
+#endif
+                });
+#ifdef GRACE_LEPTON_PROFILE
+                // The ordinary budget logs all six trial solves. Audit the
+                // accepted map separately, including any midpoint recovery.
+                source_profile::budget accepted;
+                Kokkos::parallel_reduce("accepted_split_exchange",
+                    Kokkos::MDRangePolicy<Kokkos::Rank<GRACE_NSPACEDIM+1>,default_execution_space>(
+                        {VEC(ngz,ngz,ngz),0},{VEC(nx+ngz,ny+ngz,nz+ngz),nq}),
+                    KOKKOS_LAMBDA(VEC(int i,int j,int k),int q,source_profile::budget& sum) {
+                        auto const change=[&](int v) {
+                            return state(VEC(i,j,k),v,q)-state_p(VEC(i,j,k),v,q);
+                        };
+                        double const vol=1./(idx(0,q)*idx(1,q)*idx(2,q));
+                        double const mass=vol*state_p(VEC(i,j,k),DENS_,q);
+                        double energy=change(TAU_),number[5];
+                        for(int s=0;s<5;++s) {
+                            energy+=change(ERAD1_+s*GRACE_N_M1_VARS);
+                            number[s]=change(NRAD1_+s*GRACE_N_M1_VARS);
+                        }
+                        double const theta=saved(VEC(i,j,k),3,q);
+                        sum.v[0]+=mass;
+                        sum.v[1]+=vol*Kokkos::fabs(energy);
+                        sum.v[2]+=vol*Kokkos::fabs(change(YESTAR_)+number[0]-number[1]);
+                        sum.v[3]+=vol*Kokkos::fabs(change(YMUSTAR_)+number[2]-number[3]);
+                        sum.v[4]+=theta*mass;
+                        sum.v[5]+=theta==0 ? mass : 0.;
+                    },accepted);
+                char name[80];
+                std::snprintf(name,sizeof(name),"accepted_split_rank%d.dat",parallel::mpi_comm_rank());
+                std::ofstream log(name,std::ios::app);
+                log<<std::setprecision(17)<<t<<' '<<h*dt;
+                for(int a=0;a<6;++a) log<<' '<<accepted.v[a];
+                log<<'\n';
+#endif
+#else
+                ERROR("imex_split2 requires five neutrino species, pair kernels and evolving matter without photons");
+#endif
+            }
+            trace_stage(state,"implicit-raw",implicit_stage,h);
+            // A nonlinear source solve does not commute with AMR interpolation.
+            // Refresh ghosts at fixed time before evaluating the next transport flux.
+            amr::apply_boundary_conditions(state,sstate,state,sstate,dt,0.0);
+            enforce_algebraic_constraints_after_bc(state);
+            compute_auxiliary_quantities<eos_t>(state,sstate,aux,last,transport_next);
+            trace_stage(state,"implicit-after-aux",implicit_stage,h);
+        };
+        auto collision_half_step = [&] (bool last) {
+            for(unsigned i=0;i<repeats;++i) {
+                if(i) {
+                    Kokkos::deep_copy(state_p,state);
+                    deep_copy(sstate_p,sstate);
+                }
+                collision_step(last && i+1==repeats,i+1==repeats);
+            }
+        };
+        if (split) {
+            collision_half_step(false);
+            Kokkos::deep_copy(state_p,state);
+            deep_copy(sstate_p,sstate);
+        }
 
-        // step 3: state_pp -> u^2 = 3/4 u^n + 1/4 u^1 + 1/4 dt L( u^1 )
-        advance_substep<eos_t>(
-            t,dt,0.25,
-            state_pp/*new*/,state_p/*old*/,
-            sstate_pp,sstate_p) ;
-        amr::apply_boundary_conditions(state_pp,sstate_pp,state_p,sstate_p,dt,0.25) ;
-        enforce_algebraic_constraints_after_bc(state_pp) ;
-        compute_auxiliary_quantities<eos_t>(state_pp, sstate_pp, aux, /*clamp_to_atmo=*/false) ;
-        // step 4: state = 1/3 u^n + 2/3 u^2
-        linop_apply(state,state,state_pp,
-                    sstate,sstate,sstate_pp, 1./3, 2./3.) ;
+        // u1 = u + dt X(u), u2 = 3/4 u + 1/4 (u1 + dt X(u1)).
+        imex_explicit(1.0,state_p,state,sstate_p,sstate,false,[] {});
+        linop_apply(second,state,state_p,ssecond,sstate,sstate_p,0.75,0.25);
+        imex_explicit(0.25,second,state_p,ssecond,sstate_p,false,[] {});
 
-        // step 5: state -> u^n+1 = 1/3 u^n + 2/3 u^2 + 2/3 dt L( u^2 )
-        advance_substep<eos_t>(
-            t,dt,2./3.,
-            state,state_pp,
-            sstate,sstate_pp) ;
-        amr::apply_boundary_conditions(state,sstate,state_pp,sstate_pp,dt,2./3.) ;
-        enforce_algebraic_constraints_after_bc(state) ;
-        compute_auxiliary_quantities<eos_t>(state, sstate, aux) ;
+        // Store the last transport stage in the input buffer of the final solve.
+        auto& result = split ? state_p : state;
+        auto& sresult = split ? sstate_p : sstate;
+        linop_apply(result,state,second,sresult,sstate,ssecond,1./3,2./3);
+        imex_explicit(2./3,result,second,sresult,ssecond,!split,[] {},split);
+        if (split) collision_half_step(true);
     } else if ( tstepper == "rk4" ) {
         // get storage
         auto& s1  = state    ;
