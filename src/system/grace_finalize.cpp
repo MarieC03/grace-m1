@@ -28,6 +28,7 @@
 #include <grace/system/grace_finalize.hh>
 #include <grace/system/runtime_functions.hh>
 #include <grace/system/print.hh>
+#include <grace/system/checkpoint_handler.hh>
 #include <grace/physics/grace_weakhub_table.hh>
 
 namespace grace {
@@ -35,6 +36,12 @@ namespace grace {
 void grace_finalize() {
 
 GRACE_INFO("Termination sequence initiated, total runtime: {:.3e} s.", grace::get_total_runtime() ) ;
+// Save the termination checkpoint while all runtimes (MPI, Kokkos, HDF5)
+// are still alive. This must not be deferred to the checkpoint handler's
+// destructor, which runs during atexit after HDF5 may have shut down.
+if ( checkpoint_handler::get().checkpoint_at_termination() ) {
+    checkpoint_handler::get().save_checkpoint() ;
+}
 #ifdef GRACE_ENABLE_M1
 grace::weakhub::finalize_weakhub();
 #endif

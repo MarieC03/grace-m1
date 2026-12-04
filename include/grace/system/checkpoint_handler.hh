@@ -96,6 +96,17 @@ class checkpoint_handler_impl_t
      */
     bool have_checkpoint() const { return have_checkpoint_ ; }
     //*****************************************************************************************************
+
+    //*****************************************************************************************************
+    /**
+     * @brief Whether a checkpoint should be saved at termination.
+     *
+     * The termination checkpoint is written explicitly by <code>grace_finalize()</code>,
+     * not by the destructor: the destructor runs from an <code>std::atexit</code> handler,
+     * at which point HDF5 may already have shut down its own atexit handler.
+     */
+    bool checkpoint_at_termination() const { return _checkpoint_at_termination ; }
+    //*****************************************************************************************************
  private:
 
     //*****************************************************************************************************
@@ -132,7 +143,8 @@ class checkpoint_handler_impl_t
     //*****************************************************************************************************
     /**
      * @brief Destroy the checkpoint_handler_impl_t object
-     * NB: This saves a checkpoint! 
+     * NB: This does NOT save a checkpoint (it runs during atexit, when HDF5
+     *     may already be finalized). See <code>grace_finalize()</code>.
      */
     ~checkpoint_handler_impl_t() ;
     //*****************************************************************************************************

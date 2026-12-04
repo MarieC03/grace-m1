@@ -1315,7 +1315,9 @@ checkpoint_handler_impl_t::checkpoint_handler_impl_t() {
 
 
 checkpoint_handler_impl_t::~checkpoint_handler_impl_t() {
-    if ( _checkpoint_at_termination ) { save_checkpoint(); }
+    // Intentionally no I/O here: this destructor runs from an std::atexit
+    // handler, possibly after HDF5's own atexit handler has terminated the
+    // library. The termination checkpoint is written in grace_finalize().
 }
 
 } // namespace grace
