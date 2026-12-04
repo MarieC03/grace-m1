@@ -24,6 +24,12 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
  */
+#include "Kokkos_MathematicalFunctions.hpp"
+#include "grace/data_structures/variable_indices.hh"
+#include "grace/data_structures/variables.hh"
+#include "grace/errors/error.hh"
+#include "grace/utils/execution_tag.hh"
+#include <cmath>
 #include <grace_config.h>
 #include <grace/utils/grace_utils.hh>
 #include <grace/system/grace_system.hh>
@@ -75,6 +81,9 @@
 #include <grace/physics/eos/eos_storage.hh>
 #include <grace/physics/grmhd_B_from_A.hh>
 #include <grace/physics/grmhd.hh>
+#ifdef GRACE_ENABLE_RESISTIVE
+#include "grace/physics/resistive/resistive_helpers.hh"
+#endif
 
 #include <grace/config/config_parser.hh>
 #include <Kokkos_Core.hpp>
@@ -82,6 +91,114 @@
 #include <string>
 
 namespace grace{
+
+#ifdef GRACE_ENABLE_RESISTIVE
+// self similar current sheet ID
+// This is the Tenes2026 v2 current sheet setup.
+template<typename eos_t>
+static void set_grmhd_inital_data_self_similar_cs(const double& rho_fl)
+{
+    DECLARE_GRID_EXTENTS;
+    using namespace grace;
+    using namespace Kokkos;
+
+    auto& aux   = variable_list::get().getaux() ;
+    auto& state = variable_list::get().getstate();
+    auto& stag_state = variable_list::get().getstaggeredstate() ;
+
+    const auto& res_params = get_resistive_params();
+
+    auto& csys = grace::coordinate_system::get() ;
+    auto dev_coords = csys.get_device_coord_system() ;
+
+    // Set magnetic field: Bx = Bz = 0; By(x) = B0 * erf(x/(2*sqrt(res)*sqrt(t0)))
+    constexpr double B0 = 1.0;
+    constexpr double t0 = 1.0;
+    const double sqrtt0 = Kokkos::sqrt(t0);
+    // rho(t=0) = 1 everywhere for this system
+    constexpr double rho = 1.0;
+    const double res = compute_res(rho, res_params);
+    const double sqrtres = Kokkos::sqrt(res);
+
+    parallel_for(GRACE_EXECUTION_TAG("ID", "grmhd_ID_BX_self_similar_cs")
+                    , MDRangePolicy<Rank<GRACE_NSPACEDIM+1>,default_execution_space>({VEC(0,0,0),0},{VEC(nx+2*ngz+1,ny+2*ngz,nz+2*ngz),nq})
+                    , KOKKOS_LAMBDA (VEC(int const& i, int const& j, int const& k), int const& q)
+                    {
+                        stag_state.face_staggered_fields_x(VEC(i,j,k),BSX_,q) = 0.0;
+                    });
+    parallel_for(GRACE_EXECUTION_TAG("ID", "grmhd_ID_BY_self_similar_cs")
+                    , MDRangePolicy<Rank<GRACE_NSPACEDIM+1>,default_execution_space>({VEC(0,0,0),0},{VEC(nx+2*ngz,ny+2*ngz+1,nz+2*ngz),nq})
+                    , KOKKOS_LAMBDA (VEC(int const& i, int const& j, int const& k), int const& q)
+                    {
+                        double xyz[3];
+                        double ccoords[3] = {0.5, 0.0, 0.5};
+                        dev_coords.get_physical_coordinates(i,j,k,q,ccoords,xyz,1/*offset ngz*/) ;
+                        
+                        const double By = B0 * Kokkos::erf(xyz[1] / (2 * sqrtres * sqrtt0));
+
+                        stag_state.face_staggered_fields_y(VEC(i,j,k),BSY_,q) = By ;
+                    });
+    parallel_for(GRACE_EXECUTION_TAG("ID", "grmhd_ID_BZ_self_similar_cs")
+                    , MDRangePolicy<Rank<GRACE_NSPACEDIM+1>,default_execution_space>({VEC(0,0,0),0},{VEC(nx+2*ngz,ny+2*ngz,nz+2*ngz+1),nq})
+                    , KOKKOS_LAMBDA (VEC(int const& i, int const& j, int const& k), int const& q)
+                    {
+                        stag_state.face_staggered_fields_z(VEC(i,j,k),BSZ_,q) = 0.0 ;
+                    });
+
+    auto const& _eos = eos::get().get_eos<eos_t>() ;
+    parallel_for( GRACE_EXECUTION_TAG("ID","grmhd_ID")
+                , MDRangePolicy<Rank<GRACE_NSPACEDIM+1>,default_execution_space>({VEC(0,0,0),0},{VEC(nx+2*ngz,ny+2*ngz,nz+2*ngz),nq})
+                , KOKKOS_LAMBDA (VEC(int const& i, int const& j, int const& k), int const& q)
+                {
+                    aux(i,j,k,RHO_,q) = 1.;
+
+                    aux(i,j,k,PRESS_,q) = 5000;
+
+                    aux(i,j,k,ZVECX_,q) = 0.;
+                    aux(i,j,k,ZVECY_,q) = 0.;
+                    aux(i,j,k,ZVECZ_,q) = 0.;
+
+                    // YE / TEMP / ENTROPY are read by the EOS call below (some
+                    // EOSes use them as inputs/seeds, others overwrite); seed
+                    // them to deterministic defaults rather than reading
+                    // uninitialised memory.
+                    aux(i,j,k,YE_,q)      = 0.0;
+                    #ifdef GRACE_ENABLE_MUONS
+                    aux(i,j,k,YMU_,q)     = 0.0;
+                    #endif
+                    aux(i,j,k,TEMP_,q)    = 0.0;
+                    aux(i,j,k,ENTROPY_,q) = 0.0;
+
+                    double cs2,h;
+                    eos_err_t eoserr;
+                    double ymu_id = 0.0 ;
+                    aux(i,j,k,EPS_,q) =  _eos.eps_h_csnd2_temp_entropy__press_rho_ye_ymu(
+                        h,cs2,aux(i,j,k,TEMP_,q),aux(i,j,k,ENTROPY_,q),aux(i,j,k,PRESS_,q),aux(i,j,k,RHO_,q),aux(i,j,k,YE_,q),ymu_id,eoserr
+                    ) ;
+
+                    // minkowski metric
+                    state(VEC(i,j,k),ALP_,q) = 1 ;
+
+                    state(VEC(i,j,k),BETAX_,q) = 0 ;
+                    state(VEC(i,j,k),BETAY_,q) = 0 ;
+                    state(VEC(i,j,k),BETAZ_,q) = 0 ;
+
+                    state(VEC(i,j,k),GXX_,q) = 1 ;
+                    state(VEC(i,j,k),GXY_,q) = 0 ;
+                    state(VEC(i,j,k),GXZ_,q) = 0 ;
+                    state(VEC(i,j,k),GYY_,q) = 1 ;
+                    state(VEC(i,j,k),GYZ_,q) = 0 ;
+                    state(VEC(i,j,k),GZZ_,q) = 1 ;
+
+                    state(VEC(i,j,k),KXX_,q) = 0 ;
+                    state(VEC(i,j,k),KXY_,q) = 0 ;
+                    state(VEC(i,j,k),KXZ_,q) = 0 ;
+                    state(VEC(i,j,k),KYY_,q) = 0 ;
+                    state(VEC(i,j,k),KYZ_,q) = 0 ;
+                    state(VEC(i,j,k),KZZ_,q) = 0 ;
+                } );
+}
+#endif // GRACE_ENABLE_RESISTIVE
 
 // current sheet ID, separate from rest. Hardcodes flat ADM
 // (alpha=1, beta=0, gamma=delta, K=0) directly into the cell-center state
@@ -687,6 +804,13 @@ void set_grmhd_initial_data() {
         ERROR("current_sheet id is only supported under GRACE_METRIC_EVOL=COWLING "
               "(it hardcodes flat ADM directly into GXX_/.../KZZ_ slots; would need "
               "an adm_to_z4c conversion under evolved metric).") ;
+        #endif
+    } else if (id_type == "self_similar_current_sheet") {
+        #if GRACE_ENABLE_RESISTIVE
+        auto rho_fl = get_param<std::string>("grmhd","atmosphere","rho_fl") ;
+        set_grmhd_inital_data_self_similar_cs<eos_t>(rho_fl);
+        #else
+        ERROR("Self similar current sheet is only available with GRACE_ENABLE_RESISTIVE=ON");
         #endif
     } else {
         ERROR("Unrecognized id_type " << id_type ) ;

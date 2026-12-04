@@ -74,7 +74,7 @@ resistive_params_t get_resistive_params()
  * */
 GRACE_ALWAYS_INLINE GRACE_HOST_DEVICE double
 compute_res(double const& rho, resistive_params_t const& resistive_params){
-    double const res_0   = resistive_params.res_0;
+    double const res_0  = resistive_params.res_0;
     double const res_f  = resistive_params.res_f;
     double const rho_th = resistive_params.rho_th;
     double const lambda = resistive_params.lambda;

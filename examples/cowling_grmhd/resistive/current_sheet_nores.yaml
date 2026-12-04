@@ -1,3 +1,6 @@
+# Test the current sheet with GRACE_ENABLE_RESISTIVE=OFF.
+# Even if it is on, the default values result in infinite
+# conductivity and thus IMHD.
 # 64 cells / block 
 # 4 trees along y -> 256 cells 
 # 8 along x       -> 512 cells 

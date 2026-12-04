@@ -1,3 +1,5 @@
+# Test the current sheet with GRACE_ENABLE_RESISTIVE=ON.
+# Fill in resistive params because defaults result in IMHD.
 # 64 cells / block 
 # 4 trees along y -> 256 cells 
 # 8 along x       -> 512 cells 
@@ -32,6 +34,12 @@ amr: {
   regrid_at_postinitial: false
 }
 
+resistive: {
+  res_0:  1.0e-3, # Peak resistivity value
+  res_f:  0.0,    # Lowest resistivity value
+  rho_th: 0.001,  # Critical transition density (0.1 % of peak rho)
+}
+
 IO: {
 
   plane_surface_output_cell_variables: ["hydro"],
@@ -60,7 +68,7 @@ evolution: {
 }
 
 checkpoints: {
-  checkpoint_dir: "../../../checkpoints/res/current_sheet_res/",
+  checkpoint_dir: "/home/meriad/git/grace-m1/checkpoints/res/current_sheet_res",
   interval_kind: "walltime",
   walltime_interval: 0.25,    # safety checkpoint every 15 min
   max_n_checkpoints: 2,
