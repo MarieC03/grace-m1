@@ -134,7 +134,7 @@ static void set_grmhd_inital_data_self_similar_cs(const double& rho_fl)
                         double ccoords[3] = {0.5, 0.0, 0.5};
                         dev_coords.get_physical_coordinates(i,j,k,q,ccoords,xyz,1/*offset ngz*/) ;
                         
-                        const double By = B0 * Kokkos::erf(xyz[1] / (2 * sqrtres * sqrtt0));
+                        const double By = B0 * Kokkos::erf(xyz[0] / (2 * sqrtres * sqrtt0));
 
                         stag_state.face_staggered_fields_y(VEC(i,j,k),BSY_,q) = By ;
                     });
@@ -806,8 +806,8 @@ void set_grmhd_initial_data() {
               "an adm_to_z4c conversion under evolved metric).") ;
         #endif
     } else if (id_type == "self_similar_current_sheet") {
-        #if GRACE_ENABLE_RESISTIVE
-        auto rho_fl = get_param<std::string>("grmhd","atmosphere","rho_fl") ;
+        #ifdef GRACE_ENABLE_RESISTIVE
+        const double rho_fl = get_param<double>("grmhd","atmosphere","rho_fl") ;
         set_grmhd_inital_data_self_similar_cs<eos_t>(rho_fl);
         #else
         ERROR("Self similar current sheet is only available with GRACE_ENABLE_RESISTIVE=ON");

@@ -1,7 +1,7 @@
 # Self-similar resistive current sheet (Miravet-Tenes et al. 2026, Sec. IV A,
 # arXiv:2609.12998v2).  Reference setup: eta = 1e-3, dx = 1/400 (Fig. 1).
 #
-# REQUIRES (not in the code yet, see id_type below):
+# REQUIRES:
 #   - build: -DGRACE_METRIC_EVOL=COWLING -DGRACE_ENABLE_RESISTIVE=ON
 #            (GRACE_EMF_SCHEME=GS, the default)
 #   - id_type "self_similar_current_sheet" (new initial data, Eqs. 47/50):
@@ -95,6 +95,7 @@ IO: {
   scalar_output_norm2: ["Bdiv"],
 
   output_use_hdf5: true,
+  hdf5_chunk_size:  100,
   output_extra_quantities: true
 }
 
@@ -104,6 +105,10 @@ system: {
 }
 
 checkpoints: {
-  checkpoint_at_termination: false
+  checkpoint_dir: "/home/meriad/git/grace-m1/checkpoints/res/self_similar_cs",
+  interval_kind: "walltime",
+  walltime_interval: 0.25,    # safety checkpoint every 15 min
+  max_n_checkpoints: 2,
+  checkpoint_at_termination: true
 }
 
