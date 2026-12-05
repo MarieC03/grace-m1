@@ -66,6 +66,9 @@
 #ifdef GRACE_ENABLE_PARTICLES
 #include <grace/particles/particles_module.hh>
 #endif
+#ifdef GRACE_ENABLE_RESISTIVE
+#include <grace/physics/resistive/resistive_helpers.hh>
+#endif
 
 #include <grace/amr/grace_amr.hh>
 
@@ -268,6 +271,15 @@ void initialize(int& argc, char* argv[])
     #ifdef GRACE_ENABLE_M1
     // Parfile vs build/EOS consistency of the M1 rates (both start paths, like the trigger).
     grace::check_m1_setup() ;
+    #endif
+
+    #ifdef GRACE_ENABLE_RESISTIVE
+    auto const rp = grace::get_resistive_params();
+    if (rp.res_0 == 0.0) {
+        ERROR("GRACE_ENABLE_RESISTIVE=ON but resistive.res_0 = 0: "
+              "peak resistivity is zero. Set the resistive parameters or "
+              "rebuild with GRACE_ENABLE_RESISTIVE=OFF.") ;
+    }
     #endif
 
     GRACE_INFO("Filling coordinate arrays...") ;
