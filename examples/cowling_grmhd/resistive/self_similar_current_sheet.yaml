@@ -1,6 +1,5 @@
 # Self-similar resistive current sheet (Miravet-Tenes et al. 2026, Sec. IV A,
-# arXiv:2609.12998v2).  Reference setup: eta = 1e-3, dx = 1/400 (Fig. 1).
-#
+# arXiv:2609.12998v2).  
 # REQUIRES:
 #   - build: -DGRACE_METRIC_EVOL=COWLING -DGRACE_ENABLE_RESISTIVE=ON
 #            (GRACE_EMF_SCHEME=GS, the default)
@@ -17,8 +16,8 @@
 #   1/50     |   15    | 0.2           | -0.1    / 0.1
 #   1/100    |   30    | 0.1           | -0.05   / 0.05
 #   1/200    |   60    | 0.05          | -0.025  / 0.025
-#   1/400    |  120    | 0.025         | -0.0125 / 0.0125   <- this file
-#   1/800    |  240    | 0.0125        | -0.00625/ 0.00625  (reference run)
+#   1/400    |  120    | 0.025         | -0.0125 / 0.0125   
+#   1/800    |  240    | 0.0125        | -0.00625/ 0.00625  <- this file
 #
 # For the eta = 1e-2 comparison (Fig. 2): dx = 1/100, res_0 = eta = 1e-2,
 # final_time = 8 (paper t = 2.5 ... 8.5).
@@ -31,10 +30,10 @@ amr: {
 
   xmin: -1.5,
   xmax:  1.5,
-  ymin: -0.0125,
-  ymax:  0.0125,
-  zmin: -0.0125,
-  zmax:  0.0125,
+  ymin: -0.00625,
+  ymax:  0.00625,
+  zmin: -0.00625,
+  zmax:  0.00625,
 
   periodic_x: false,   # outflow ("outgoing") in x
   periodic_y: true,
@@ -80,17 +79,17 @@ eos: {
 }
 
 IO: {
-  # dt = 0.5 * 0.0025 = 1.25e-3  ->  800 iterations = 1 code time unit.
+  # dt = 0.5 * 0.00125 = 6.125e-4  ->  1600 iterations = 1 code time unit.
   # Paper snapshots t = 17, 49, 97 -> code t = 16, 48, 96. Scale with dx.
-  plane_surface_output_every: 800,
+  plane_surface_output_every: 1600,
   plane_surface_output_cell_variables: ["hydro"],
   xy_plane_offset: 1.0e-6,
   xz_plane_offset: 1.0e-6,
 
-  info_output_every: 400,
+  info_output_every: 800,
   info_output_max_reductions: ["press", "Bdiv"],
 
-  scalar_output_every: 800,
+  scalar_output_every: 1800,
   scalar_output_minmax: ["rho", "press", "Bdiv"],
   scalar_output_norm2: ["Bdiv"],
 

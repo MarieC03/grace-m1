@@ -1,0 +1,83 @@
+# Magnetised TOV (Miravet-Tenes et al. 2026, Sec. IV B,
+# arXiv:2609.12998v2).  
+# Radius is supposed to be 12 km approx 8.13 cu
+# res_0 = 1e-2 (they probably mean peak resistivity)
+# res_f = 0
+# REQUIRES:
+#   - build: -DGRACE_METRIC_EVOL=COWLING -DGRACE_ENABLE_RESISTIVE=ON
+#            (GRACE_EMF_SCHEME=GS, the default)
+name: "grace"
+
+amr: {
+  # paper shows xz slice with 30 km sides, corresponds to ~ 21 code units.
+  # the paper talks about finest resolution dx = 0.2 with four refinement levels
+  # but doesn't really describe the FMR structure.
+  # but fig 7 shows the 30 km slice and describes it only with dx = 0.2
+  # so just use dx = 0.2 everywhere
+  xmin: 0,
+  xmax: 25.6,
+  ymin: 0,
+  ymax: 25.6,
+  zmin: 0,
+  zmax: 25.6,
+
+  npoints_block_x: 128,
+  npoints_block_y: 128,
+  npoints_block_z: 128,
+  n_ghostzones: 4,
+
+  initial_refinement_level: 0,
+  regrid_every: -1,
+
+  reflection_symmetries: {x: true, y: true, z: true},
+}
+
+evolution: {
+  time_stepper: "rk4",
+  cfl_factor: 0.25,              # paper: CFL 0.25
+  force_unit_wavespeed: true,    # dt = CFL*dx as in IllinoisGRMHD; also keeps the
+                                 # explicit diffusion term stable (dt*eta/dx^2 small)
+  termination_condition: "time",
+  final_time: 2048.0             # paper approx 10.09 ms (fig 7) 
+}
+
+eos: {
+  eos_type: "ideal_gas",
+
+  ideal_gas_eos: {
+    gamma: 2.,
+    kappa_id: 100
+  },
+
+  eps_maximum: 1.e+05,
+}
+
+grmhd: {
+  id_type: "tov",   
+
+  tov: {
+    rho_c: 1.279e-3,
+    dr: 1e-3
+  },
+
+  atmosphere: {
+    rho_fl: 1.292e-10,   # 7.981e7 g/cm3 (called rho_atm in paper)
+    temp_fl: 1.292e-8,   # = K * rho_fl^(Gamma-1) (ideal gas)
+  },
+
+  B_field_initialization: "from_Avec",
+  Avec_ID: {
+    # defaults: poloidal_confined, dependence on press, not a binary system
+    cutoff_fact: 0.04,    # cutoff at 4 % of max pressure
+    A_n: 2,               # max(P - P_cut, 0)^2 in paper
+    Bmax_target: 3.31e3,  # paper says Ab = 3.31e3 in code units is initial magnetic field strength
+  },
+}
+
+resistive: {
+  res_0: 1.0e-2,
+  res_f: 0.0,
+  rho_th: 1.292e-7,  # they say rho_th = 1e3 * rho_atm
+                    # and give rho_atm = 7.981e7 g/cm3
+  lambda: 0.75,
+}
