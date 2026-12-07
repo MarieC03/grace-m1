@@ -70,7 +70,7 @@ grmhd: {
     # defaults: poloidal_confined, dependence on press, not a binary system
     cutoff_fact: 0.04,    # cutoff at 4 % of max pressure
     A_n: 2,               # max(P - P_cut, 0)^2 in paper
-    Bmax_target: 3.31e3,  # paper says Ab = 3.31e3 in code units is initial magnetic field strength
+    Bmax_target: 1.197285252143398e-05,  # 1e15 G; paper: A_b = 3.31e3 (vector-potential amplitude, Eq. 52) -> B_c ~ 1e15 G
   },
 }
 
@@ -80,4 +80,36 @@ resistive: {
   rho_th: 1.292e-7,  # they say rho_th = 1e3 * rho_atm
                     # and give rho_atm = 7.981e7 g/cm3
   lambda: 0.75,
+}
+
+# dt = 0.25 * 0.2 = 0.05 -> 20 iterations = 1 code time unit
+IO: {
+  plane_surface_output_every: 400,          # every 20 M (~0.1 ms)
+  plane_surface_output_cell_variables: ["hydro"],
+  xy_plane_offset: 1.0e-6,
+  xz_plane_offset: 1.0e-6,
+
+  info_output_every: 200,
+  info_output_max_reductions: ["rho", "press", "Bdiv"],
+
+  scalar_output_every: 20,                  # every 1 M, for rho_max(t) (Fig. 5)
+  scalar_output_minmax: ["rho", "press", "Bdiv"],
+  scalar_output_norm2: ["Bdiv"],
+
+  output_use_hdf5: true,
+  hdf5_chunk_size: 100,
+  output_extra_quantities: true
+}
+
+system: {
+  console_log_level: "info",
+  file_log_level: "verbose"
+}
+
+checkpoints: {
+  checkpoint_dir: "/home/meriad/git/grace-m1/checkpoints/res/magnetised_tov",
+  interval_kind: "walltime",
+  walltime_interval: 0.5,
+  max_n_checkpoints: 2,
+  checkpoint_at_termination: true
 }
