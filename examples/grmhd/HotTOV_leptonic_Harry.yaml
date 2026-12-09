@@ -1,0 +1,268 @@
+# SFHo hot TOV, 20 MeV. Production grid from Calea job 128325.
+# Run in a fresh directory. All input paths are absolute ITP paths.
+# This test stops after 24 steps (dx_min = 0.25, dt = 0.05, t_end = 1.2).
+# Increase final_iteration for longer runs. final_time is inactive.
+#
+# Use GRACE with the imex232 fixes in 3bec014d.
+# Tested CPU settings include Z4, WENOZ for hydro and M1, PRESS,
+# five species, muons, M1 pair kernels, M1 diagnostics, optical depth,
+# FOFC in xyz and -DGRACE_FOFC_M1_SKIP=2. Calea used 2 ranks x 32 threads.
+# Check for "ARS implicit opacity = Harry iterated, source limiter = true".
+# This version adds slices, volumes and a final checkpoint to the benchmark.
+# Allow space for the initial and final 3D fields.
+
+name: grace
+
+evolution:
+  cfl_factor: 0.2
+  final_iteration: 24
+  final_time: 200.0
+  final_walltime: 23.5
+  force_unit_wavespeed: true
+  termination_condition: iteration
+  time_stepper: imex232
+  ars_source_limiter: auto
+  ars_positive_predictor: false
+
+eos:
+  eos_type: leptonic
+  eps_maximum: 1000000000.0
+  leptonic:
+    add_ele_contribution: true
+    add_photon_gas: false  # ken_v3 already contains photons.
+    dilute_muon_suppression: false  # EOS switch, independent of the CC target below.
+    table_filename: /mnt/rafast/miler/EOS/4D/sfho_leptons_noele_0-5ye_ken_v3.h5
+  tabulated_eos:
+    cold_table_filename: /mnt/rafast/miler/EOS/4D/cold_sfho_tmin.grace
+    linear_pressure: false
+    table_filename: /mnt/raarchive/hng/BHAC-FIL_handover/Neutrino_tables/sfho_compose_noele_0-5ye.h5
+    table_format: compose
+
+m1:
+  atmosphere:
+    E_fl: 1.0e-16
+    N_fl: 1.0e-14
+    r_damping: 50.0
+  backreaction:
+    enabled: true
+  eas:
+    beta_decay: true
+    betaeq_policy: 'off'
+    bremsstrahlung: true  # Guo response, evaluated separately.
+    dilute_muon_cc_target: true
+    fermi_fofc: true
+    guo_response_table: /mnt/raarchive/cassing/GRACE_runs/HOTTOV_5spec/harry_tables_v2_20261118/data/guo2019/S_Table_Tv.dat
+    harry_decay_source: table  # Use ILD from the November 23 file.
+    kinds:
+    - neutrino_weakhub
+    leptonic_block_jacobian: true
+    muon_decay: true
+    muon_decay_kernel_cache: true
+    muon_decay_kernel_order: 16
+    muon_decay_treatment: spectral
+    pair_annihilation: true
+    pair_plasmon_model: transverse_mass
+    pair_quadrature_order: 16
+    pair_trace_iterations: 0
+    pair_treatment: evolved
+    plasmon_decay: false
+    tau_policy: none  # As in the production-grid test.
+    temperature_correction: false
+    temperature_correction_emission: false
+    thermal_pair_kernel_cache: true
+    implicit_opacity: auto
+    weakhub_format: harry
+    weakhub_table: /mnt/raarchive/cassing/GRACE_runs/HOTTOV_5spec/ild_release_20261124/validation/data/BNSrangeSFHomuonic_350mev16bins_ESepannILD_CCnostim_noFF_20261123_Weakhub_ln.h5
+    weakhub_table_content: none  # No pair or decay rates folded into CC opacity.
+
+grmhd:
+  Avec_ID:
+    A_n: 2
+    Bmax_target: 1.197285252143398e-05
+    cutoff_fact: 0.04
+    cutoff_var: press
+    is_binary: false
+    radius_1: 8
+  B_field_initialization: from_Avec
+  atmosphere:
+    rho_fl: 1.0e-14
+    temp_fl: 0.1
+  c2p:
+    entropy_backup_trigger: failure
+    max_lorentz: 50
+    tolerance: 1e-10
+    use_c2p_entropy_backup: true
+  id_type: hot_tov
+  tov:
+    dr: 1e-3
+    hot_temperature: 20.0
+    press_floor: 1e-13
+    rho_c: 0.001216
+    rho_cut: 1e-6
+
+z4c:
+  eps_diss: 0.3
+  eta: 1.67
+  eta_damp_radius: 50.0
+  kappa_1: 0.04
+  kappa_damp_radius: 50.0
+
+amr:
+  fmr_boxes:
+  - target_level_delta: 1
+    x_max: 96
+    x_min: -96
+    y_max: 96
+    y_min: -96
+    z_max: 96
+    z_min: 0
+  - target_level_delta: 2
+    x_max: 64
+    x_min: -64
+    y_max: 64
+    y_min: -64
+    z_max: 64
+    z_min: 0
+  - target_level_delta: 3
+    x_max: 36
+    x_min: -36
+    y_max: 36
+    y_min: -36
+    z_max: 36
+    z_min: 0
+  - target_level_delta: 4
+    x_max: 16
+    x_min: -16
+    y_max: 16
+    y_min: -16
+    z_max: 16
+    z_min: 0
+  initial_refinement_level: 1
+  max_refinement_level: 6
+  n_fmr_boxes: 4
+  n_ghostzones: 4
+  npoints_block_x: 32
+  npoints_block_y: 32
+  npoints_block_z: 32
+  reflection_symmetries:
+    x: false
+    y: false
+    z: true
+  regrid_every: -1
+  xmax: 256.0
+  xmin: -256.0
+  ymax: 256.0
+  ymin: -256.0
+  zmax: 256.0
+  zmin: 0
+
+IO:
+  diagnostic_output_every: -1
+  hdf5_chunk_size: 8192
+  hdf5_compression_level: 0
+  info_output_every: 1
+  info_output_max_reductions:
+  - rho
+  - temperature
+  - ye
+  - ymu
+  - c2p_err
+  info_output_min_reductions:
+  - alp
+  - ye
+  - ymu
+  info_output_norm2_reductions:
+  - z4c_H
+  - z4c_M
+  - z4c_Gamma
+  - z4c_theta
+  - z4c_Khat
+  - z4c_Bdriver
+  output_extra_quantities: true
+  output_use_hdf5: true
+  performance_metric: both
+  plane_surface_output_cell_variables:
+  - metric
+  - hydro
+  - m1
+  - rates
+  - cons
+  - diagnostics
+  plane_surface_output_every: 6
+  scalar_output_every: 1
+  scalar_output_integral:
+  - dens
+  - ye_star
+  - ymu_star
+  - Nrad1
+  - Nrad2
+  - Nrad3
+  - Nrad4
+  scalar_output_minmax: [rho, temperature, ye, ymu, Erad1, Erad2, Erad3, Erad4, Erad5,
+                         Nrad1, Nrad2, Nrad3, Nrad4, Nrad5, m1_implicit_err, m1_implicit_res]
+  scalar_output_norm2:
+  - z4c_H
+  sphere_surface_output_cell_variables:
+  - m1
+  - hydro
+  sphere_surface_output_every: -1
+  volume_output_every: 24
+  volume_output_cell_variables: [metric, hydro, cons, m1, rates, diagnostics]
+  xy_plane_offset: 0.0
+  xz_plane_offset: 0.0
+  yz_plane_offset: 0.0
+
+checkpoints:
+  checkpoint_at_startup: false
+  checkpoint_at_termination: true
+  checkpoint_dir: ./checkpoints
+  max_n_checkpoints: 3
+  walltime_interval: 6.0
+
+nan_check:
+  action: abort
+  check_before_first_step: true
+  check_every: 50
+  enabled: true
+
+outflows:
+  detector_names:
+  - det_020
+  - det_030
+  - det_050
+  - det_075
+  - det_100
+  - det_150
+  - det_200
+
+spherical_surfaces:
+  n_surfaces: 7
+  spherical_detectors:
+  - name: det_020
+    radius: 20
+    resolution: 91
+  - name: det_030
+    radius: 30
+    resolution: 91
+  - name: det_050
+    radius: 50
+    resolution: 91
+  - name: det_075
+    radius: 75
+    resolution: 91
+  - name: det_100
+    radius: 100
+    resolution: 91
+  - name: det_150
+    radius: 150
+    resolution: 91
+  - name: det_200
+    radius: 200
+    resolution: 91
+
+system:
+  console_log_level: info
+  file_log_level: info
+  flush_logs_based_on_severity: true
+  flush_severity_level: info
+  n_device_streams: 4
