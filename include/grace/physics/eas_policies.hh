@@ -376,6 +376,12 @@ void floor_neutrino_eas(var_array_t const& aux, VEC(int const i, int const j, in
     #if GRACE_M1_NU_SPECIES >= 3 && defined(GRACE_M1_PAIR_KERNELS)
     for(int a=PAIR_MUE_; a<=PAIR_RES_; ++a) aux(VEC(i,j,k),a,q)=0;
     #endif
+    #if GRACE_M1_NU_SPECIES >= 1
+    for(int a=0;a<3;++a) {
+        aux(VEC(i,j,k),GREY_SCALE_E_+a,q)=0.;
+        aux(VEC(i,j,k),GREY_FACTOR_E_+a,q)=1.;
+    }
+    #endif
     constexpr double f = weakhub::kappa_floor_code ;
     #if (GRACE_M1_NU_SPECIES >= 1)
     aux(i,j,k,ETA1_,q)=f; aux(i,j,k,KAPPAA1_,q)=f; aux(i,j,k,KAPPAS1_,q)=f; aux(i,j,k,ETAN1_,q)=f; aux(i,j,k,KAPPAAN1_,q)=f;
@@ -1133,6 +1139,13 @@ struct neutrinos_eas_op
         aux(VEC(i,j,k),PAIR_MUMU_,q)=reaction_mu;
         int const active=int(pair_annihilation)+2*int(bremsstrahlung)+4*int(plasmon_decay);
         if(pair_treatment==pair_treatment_t::evolved) {
+            #if GRACE_M1_NU_SPECIES == 5
+            if(harry_table.n_groups) {
+                aux(VEC(i,j,k),HARRY_ETA_E_,q)=harry_cc_eta(F,0);
+                aux(VEC(i,j,k),HARRY_ETA_MU_,q)=harry_cc_eta(F,2);
+                aux(VEC(i,j,k),HARRY_RHO_,q)=F.rho_code*F.harry_density_factor;
+            }
+            #endif
             aux(VEC(i,j,k),PAIR_ACTIVE_,q)=active|(muon_decay?8:0);
             if(compute_pair_transport) prepare_pair_transport(m,reaction_mu,active,VEC(i,j,k),q);
             return;
@@ -1383,6 +1396,17 @@ struct neutrinos_eas_op
             // The spectral decay, if selected, belongs to the connected source solve.
             bool const muon_decay_sink=vacuum_muon_decay;
             if(harry_table.n_groups) return compute_all_species_harry(harry_table,F,eps_rad);
+            // Retain the actual stage correction, including the floor switch
+            // and any local beta-equilibrium adjustment of the rate state.
+            if(apply_temp_correction) {
+                for(int a=0;a<3;++a) {
+                    int const s=a==2?NUX:a;
+                    double const fd=fermi::FDR<2,3>::get(F.eta_nu[s]);
+                    double const ratio=fd*eps_rad[s]/safe_pos(F.temp_mev);
+                    aux(VEC(i,j,k),GREY_SCALE_E_+a,q)=nu_constants::mp_MeV*fd/safe_pos(F.temp_mev);
+                    aux(VEC(i,j,k),GREY_FACTOR_E_+a,q)=ratio>1 && Kokkos::isfinite(ratio*ratio)?ratio*ratio:1.;
+                }
+            }
             return (use_weakhub && weakhub.valid)
                 ? compute_all_species_weakhub(weakhub, F, standard && plasmon_decay, standard && bremsstrahlung, standard && pair_annihilation, xyz, tau_policy, apply_temp_correction, eps_rad, temp_correction_emission, apply_muon_gate, muon_decay_sink, dt)
                 : compute_all_species(F, beta_decay, standard && plasmon_decay, standard && bremsstrahlung, standard && pair_annihilation, xyz, tau_policy, apply_temp_correction, eps_rad, temp_correction_emission, apply_muon_gate, muon_decay_sink, dt);

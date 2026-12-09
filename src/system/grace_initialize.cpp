@@ -268,6 +268,7 @@ void initialize(int& argc, char* argv[])
     #ifdef GRACE_ENABLE_M1
     // Parfile vs build/EOS consistency of the M1 rates (both start paths, like the trigger).
     grace::check_m1_setup() ;
+    grace::log_implicit_opacity() ;
     #endif
 
     GRACE_INFO("Filling coordinate arrays...") ;

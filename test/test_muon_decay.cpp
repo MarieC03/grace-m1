@@ -16,6 +16,32 @@ using namespace grace::pairs;
 using Catch::Matchers::WithinRel;
 using Catch::Matchers::WithinAbs;
 
+TEST_CASE("Implicit historical temperature correction uses the trial mean once","[opacity]") {
+    for(bool scatter:{false,true}) for(bool emission:{false,true}) {
+        harry_trial_opacity op;
+        op.grey={20.,4.,scatter,emission};
+        for(double mean:{.01,.08,.51}) {
+            double const f=mean==.08?2.56:1.;
+            auto loss=[&](double n,double& slope,bool check) {
+                double ka=4,kn=8,ks=12,je=16,jn=20;
+                REQUIRE(op.refresh(mean,n,ka,kn,ks,je,jn,&slope));
+                if(check) {
+                    REQUIRE_THAT(ks,WithinRel(3*f,1.e-13));
+                    REQUIRE_THAT(ka,WithinRel(scatter?4.:f,1.e-13));
+                    REQUIRE_THAT(kn,WithinRel(scatter?8.:2*f,1.e-13));
+                    REQUIRE_THAT(je,WithinRel(!scatter && emission?4*f:16.,1.e-13));
+                    REQUIRE_THAT(jn,WithinRel(!scatter && emission?5*f:20.,1.e-13));
+                }
+                return n*kn-jn;
+            };
+            double slope,tmp;
+            loss(1.,slope,true);
+            double const hi=loss(1.+1.e-5,tmp,false),lo=loss(1.-1.e-5,tmp,false);
+            REQUIRE_THAT(slope,WithinAbs((hi-lo)/2.e-5,1.e-7));
+        }
+    }
+}
+
 namespace {
 void fd_moments(grid const& g,double T,double eta,double& n,double& J) {
     n=J=0;
@@ -200,6 +226,41 @@ TEST_CASE("Shared decay quadrature preserves both oriented matrix entries", "[de
         decay_occupation_and_hole(x,f,hole);
         REQUIRE_THAT(f,WithinRel(occupation(x),2e-15));
         REQUIRE_THAT(hole,WithinRel(occupation(-x),2e-15));
+    }
+}
+
+TEST_CASE("Iterated grey solution agrees with a fresh solve at its outgoing spectrum","[opacity]") {
+    kernel thermal; REQUIRE(thermal.init({15,70,6e37,.8,.2},{true,true,false},16,35));
+    decay_kernel decay; REQUIRE(decay.init(thermal.g,15,70,110,16));
+    metric_array_t metric({1,0,0,1,0,1},{0,0,0},.8);
+    for(double velocity:{0.,.25}) for(bool emission:{false,true}) {
+        m1_prims_array_t base[4]{};
+        m1_eas_array_t rates[4]{},check[4]{};
+        double old[20]{},out[20],again[20],res;
+        harry_trial_opacity trial[4];
+        for(int s=0;s<4;++s) {
+            set_radiation(thermal.g,18,0.,s,base,old,velocity);
+            double n,J; fd_moments(thermal.g,15,0.,n,J);
+            rates[s][KAL]=2.;rates[s][KANL]=3.;rates[s][KSL]=4.;
+            rates[s][ETAL]=2*J*energy_unit;rates[s][ETANL]=3*n*number_unit;
+            if(s<2) trial[s].grey={30.,1.,false,emission};
+        }
+        REQUIRE(leptonic_implicit_update(thermal,decay,true,metric,base,rates,old,out,.01,res,
+                                         nullptr,false,true,nullptr,nullptr,trial));
+        for(int s=0;s<4;++s) {
+            check[s]=rates[s];
+            if(s>=2) continue;
+            m1_closure_t cl{base[s],metric};
+            int const b=5*s;
+            cl.update_closure(out[b],{out[b+1],out[b+2],out[b+3]},0,true);
+            double const x=30.*cl.J*cl.Gamma/out[b+4];
+            REQUIRE(x>1.);
+            check[s][KAL]*=x*x;check[s][KANL]*=x*x;check[s][KSL]*=x*x;
+            if(emission) {check[s][ETAL]*=x*x;check[s][ETANL]*=x*x;}
+        }
+        REQUIRE(leptonic_implicit_update(thermal,decay,true,metric,base,check,old,again,.01,res));
+        for(int a=0;a<20;++a)
+            REQUIRE_THAT(out[a],WithinAbs(again[a],1.e-7*old[5*(a/5)+(a%5==4?4:0)]));
     }
 }
 

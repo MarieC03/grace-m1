@@ -84,7 +84,7 @@ KOKKOS_INLINE_FUNCTION bool leptonic_implicit_update(
     metric_array_t const& metric,m1_prims_array_t const (&base)[4],
     m1_eas_array_t const (&eas)[4],double const (&old)[20],double (&out)[20],
     double h,double& residual,double const* alternate_seed=nullptr,bool prefer_seed=false,bool block_jacobian=false,kernel const* electron=nullptr,
-    leptonic_diagnostic* trace=nullptr) {
+    leptonic_diagnostic* trace=nullptr,harry_trial_opacity const* opacity=nullptr) {
     GRACE_SOURCE_PROFILE(coupled);
     if(trace) { *trace={};trace->phase=1; }
     if(electron && !same_collision_grid(thermal.g,electron->g)) return false;
@@ -107,7 +107,8 @@ KOKKOS_INLINE_FUNCTION bool leptonic_implicit_update(
     auto const rhs=[&](double const* u,double* source) {
         for(int s=0;s<4;++s) {
             int const b=5*s;
-            if(!trial[s].update(thermal.g,metric,base[s],eas[s],u+b,trace?&trace->reconstruction:nullptr,decay.grey)) {
+            if(!trial[s].update(thermal.g,metric,base[s],eas[s],u+b,trace?&trace->reconstruction:nullptr,decay.grey,
+                                opacity?opacity+s:nullptr)) {
                 if(trace)trace->species=s;
                 return false;
             }
@@ -218,19 +219,26 @@ KOKKOS_INLINE_FUNCTION bool leptonic_implicit_update(
             if(!solve() && !newton<20,true>(fun,x,residual,trace?&trace->nonlinear:nullptr)) return false;
         }
     }
-    auto const project=[&]() {
-        for(int a=0;a<20;++a) out[a]=x[a]*scale[a];
+    auto const project_once=[&](bool& done) {
         // Project only roundoff/Newton error onto the reaction stoichiometry.
         // Do not compute h*net_rate explicitly again in a stiff problem.
         double d[4],b[4],q[4],original_q[4],projection_weight[4],lower[4],upper[4];
         for(int s=0;s<4;++s) {
             m1_closure_t cl{base[s],metric};
             cl.update_closure(out[5*s],{out[5*s+1],out[5*s+2],out[5*s+3]},0,true);
-            d[s]=1+h*metric.alp()*eas[s][KANL]/cl.Gamma;
-            b[s]=old[5*s+4]+h*metric.alp()*eas[s][ETANL];
-            q[s]=d[s]*out[5*s+4]-b[s];
+            auto current=eas[s];
+            double& kn=current[KANL];
+            double slope=kn;
+            if(opacity && !opacity[s].refresh(cl.J,out[5*s+4]/cl.Gamma,current[KAL],kn,
+                                              current[KSL],current[ETAL],current[ETANL],&slope,
+                                              out[5*s],out[5*s+4])) return false;
+            double const loss=1+h*metric.alp()*kn/cl.Gamma;
+            d[s]=1+h*metric.alp()*slope/cl.Gamma;
+            if(!Kokkos::isfinite(d[s])) return false;
+            b[s]=old[5*s+4]+h*metric.alp()*current[ETANL];
+            q[s]=loss*out[5*s+4]-b[s];
             original_q[s]=q[s];
-            projection_weight[s]=d[s]*scale[5*s+4];
+            projection_weight[s]=Kokkos::fabs(d[s])*scale[5*s+4];
             double nmin,nmax;
             discrete_number_bounds(thermal.g,cl.J/energy_unit,nmin,nmax);
             double const Nmin=nmin*number_unit*cl.Gamma,Nmax=nmax*number_unit*cl.Gamma;
@@ -238,6 +246,12 @@ KOKKOS_INLINE_FUNCTION bool leptonic_implicit_update(
             // roundoff tolerance, but never push it farther beyond a moment bound.
             lower[s]=q[s]+d[s]*Kokkos::fmin(0.0,Nmin-out[5*s+4]);
             upper[s]=q[s]+d[s]*Kokkos::fmax(0.0,Nmax-out[5*s+4]);
+            if(d[s]<0) {double const tmp=lower[s];lower[s]=upper[s];upper[s]=tmp;}
+        }
+        if(opacity && (thermal_active || electron)) {
+            double norm=0;
+            for(int s=0;s<4;++s) norm+=Kokkos::fabs(q[s])+Kokkos::fabs(b[s])+out[5*s+4];
+            if(Kokkos::fabs(q[0]-q[1]+q[2]-q[3])<=2.e-14*norm) {done=true;return true;}
         }
         if(!project_leptonic_number_increments(q,projection_weight,thermal_active || electron,lower,upper)) {
             if(trace)trace->phase=6;
@@ -245,8 +259,19 @@ KOKKOS_INLINE_FUNCTION bool leptonic_implicit_update(
         }
         // Apply only the projected increment. Re-forming (b+q)/d can erase
         // the converged number when q nearly cancels the ordinary source b.
-        for(int s=0;s<4;++s) out[5*s+4]+=(q[s]-original_q[s])/d[s];
+        for(int s=0;s<4;++s) if(d[s]!=0) out[5*s+4]+=(q[s]-original_q[s])/d[s];
         return true;
+    };
+    auto const project=[&]() {
+        for(int a=0;a<20;++a) out[a]=x[a]*scale[a];
+        // A spectrum-dependent number loss is nonlinear even at fixed energy.
+        // Repeat the bounded tangent projection and verify the full residual below.
+        bool done=!opacity;
+        for(int pass=0;pass<6;++pass) {
+            if(!project_once(done)) return false;
+            if(done) return true;
+        }
+        return false;
     };
     if(!project()) {
         // A dilute species' energy and number can lie many orders below

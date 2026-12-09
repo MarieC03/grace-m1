@@ -441,6 +441,50 @@ inline pair_treatment_t get_pair_treatment()
 #endif  // GRACE_M1_PAIR_KERNELS
 }
 
+enum class implicit_opacity_t { frozen, harry, grey };
+
+// Resolve on the host. Split methods keep their independently validated
+// collision composition. Never substitute a different solver for a requested one.
+inline implicit_opacity_t resolve_implicit_opacity(std::string const& stepper,bool announce=false) {
+    auto const request=detail::get_eas_param_or("auto","implicit_opacity");
+    if(request=="frozen") return implicit_opacity_t::frozen;
+    if(stepper!="imex232" && stepper!="imex232_limited") {
+        if(request=="iterated") ERROR("implicit_opacity: iterated requires imex232");
+        return implicit_opacity_t::frozen;
+    }
+    bool const harry=get_harry_table_mode();
+    auto const sel=get_eas_selection();
+    if(!harry && (!(sel.contains(eas_kind_t::neutrino_weakhub) || sel.contains(eas_kind_t::neutrino_analytic))
+                  || !get_param<bool>("m1","eas","temperature_correction")))
+        return implicit_opacity_t::frozen; // no spectrum-dependent ordinary rates
+    auto const decay=get_muon_decay_treatment();
+    bool const no_thermal=harry && !get_param<bool>("m1","eas","pair_annihilation") &&
+        !get_param<bool>("m1","eas","bremsstrahlung") && !get_param<bool>("m1","eas","plasmon_decay");
+    bool const unsupported=no_thermal || resolved_pair_treatment_name()=="equilibrium" ||
+        decay==muon_decay_treatment_t::lagged || decay==muon_decay_treatment_t::singlepass ||
+        (decay==muon_decay_treatment_t::vacuum && get_param<bool>("m1","eas","temperature_correction_emission"));
+    if(unsupported) {
+        if(request=="iterated") ERROR("The selected collision network does not support implicit_opacity: iterated");
+        if(announce) GRACE_WARN("Keeping frozen opacities for the selected collision network");
+        return implicit_opacity_t::frozen;
+    }
+    return harry ? implicit_opacity_t::harry : implicit_opacity_t::grey;
+}
+
+inline bool use_ars_limiter(std::string const& stepper,implicit_opacity_t opacity) {
+    if(stepper=="imex232_limited") return true; // compatibility alias
+    if(stepper!="imex232") return false;
+    auto const mode=get_param<std::string>("evolution","ars_source_limiter");
+    if(mode!="auto") return mode=="on";
+#if defined(GRACE_M1_PAIR_KERNELS) && GRACE_M1_NU_SPECIES == 5 && !defined(GRACE_FREEZE_HYDRO) && !defined(GRACE_M1_PHOTONS)
+    return opacity!=implicit_opacity_t::frozen && resolved_pair_treatment_name()=="evolved" &&
+        get_muon_decay_treatment()==muon_decay_treatment_t::spectral &&
+        get_param<bool>("m1","eas","pair_annihilation");
+#else
+    return false;
+#endif
+}
+
 inline int get_pair_quadrature_order()
 {
     int n=16;
@@ -449,12 +493,21 @@ inline int get_pair_quadrature_order()
     return n;
 }
 
-// Parfile against build, EOS and table, once on both start paths (grace_initialize): what the
-// Weakhub table already carries switches the analytic extras off and forbids a second decay; the
-// vacuum muon decay needs the muonic leptonic EOS, with any thermal-pair mode. The kernel modes
-// check themselves in get_pair_treatment().
-inline void check_m1_setup()
+inline void log_implicit_opacity()
 {
+    auto const stepper=get_param<std::string>("evolution","time_stepper");
+    auto const opacity=resolve_implicit_opacity(stepper,true);
+    if(stepper=="imex232" || stepper=="imex232_limited") {
+        bool const limit=use_ars_limiter(stepper,opacity);
+        if(get_param<bool>("evolution","ars_positive_predictor") && !limit)
+            ERROR("ars_positive_predictor requires the ARS source limiter");
+        GRACE_INFO("ARS implicit opacity = {}, source limiter = {}",opacity==implicit_opacity_t::harry?"Harry iterated":
+            opacity==implicit_opacity_t::grey?"grey iterated":"frozen",limit);
+    }
+}
+
+// Validate the build, EOS and table on both fresh starts and restarts.
+inline void check_m1_setup() {
     if(get_harry_table_mode()) {
 #if GRACE_M1_NU_SPECIES != 5 || !defined(GRACE_M1_PAIR_KERNELS)
         ERROR("Harry tables require five-species M1 and GRACE_M1_PAIR_KERNELS=ON");

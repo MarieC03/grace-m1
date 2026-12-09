@@ -418,6 +418,15 @@ m1:
         exchange stops overshooting.  Affects the rates only (the closure writes
         no grid function).  Such cells also carry BETAEQ_YMU_FLOOR_HOLD.
 
+    implicit_opacity:
+      type: keyword
+      allowed: ["auto", "frozen", "iterated"]
+      default: "auto"
+      description: >
+        For imex232, auto updates Harry spectral averages and supported
+        radiation-dependent grey temperature corrections during the solve.
+        Frozen reproduces the original stage rates. Iterated requires a
+        supported solver. Matter remains fixed within each implicit stage.
     temperature_correction:
       type: bool
       default: true

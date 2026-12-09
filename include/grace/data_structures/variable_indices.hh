@@ -342,6 +342,9 @@ enum aux_var_idx : int {
     C2P_ERR_,
     #ifdef GRACE_ENABLE_M1
     #if GRACE_M1_NU_SPECIES >= 1
+    // Electron, antielectron and aggregate heavy species, in that order.
+    GREY_SCALE_E_, GREY_SCALE_EB_, GREY_SCALE_X_,
+    GREY_FACTOR_E_, GREY_FACTOR_EB_, GREY_FACTOR_X_,
     KAPPAA1_,
     KAPPAS1_,
     ETA1_,
@@ -390,6 +393,9 @@ enum aux_var_idx : int {
     PAIR_MUE_, PAIR_YN_, PAIR_YP_, PAIR_ACTIVE_, PAIR_MUMU_, PAIR_DECAY_QDEF_, PAIR_DECAY_DQ_,
     PAIR_KAPPA1_, PAIR_KAPPA2_, PAIR_KAPPA3_, PAIR_KAPPA4_, PAIR_KAPPA5_,
     PAIR_RES_,
+    #if GRACE_M1_NU_SPECIES == 5
+    HARRY_ETA_E_, HARRY_ETA_MU_, HARRY_RHO_, ARS_SECOND_WEIGHT_,
+    #endif
     #endif
     #ifdef GRACE_M1_PHOTONS
     // Photon rates (same per-block layout as the neutrino species).

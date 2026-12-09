@@ -454,6 +454,12 @@ void register_variables() {
     #endif
     // aux
     #if GRACE_M1_NU_SPECIES >= 1
+    register_aux_scalar(GREY_SCALE_E_,"grey_scale_e");
+    register_aux_scalar(GREY_SCALE_EB_,"grey_scale_eb");
+    register_aux_scalar(GREY_SCALE_X_,"grey_scale_x");
+    register_aux_scalar(GREY_FACTOR_E_,"grey_factor_e");
+    register_aux_scalar(GREY_FACTOR_EB_,"grey_factor_eb");
+    register_aux_scalar(GREY_FACTOR_X_,"grey_factor_x");
     register_aux_scalar(KAPPAA1_,"kappa_a1") ;
     register_aux_scalar(KAPPAS1_,"kappa_s1") ;
     register_aux_scalar(ETA1_,"eta1") ;
@@ -499,6 +505,12 @@ void register_variables() {
     register_aux_scalar(PAIR_KAPPA4_,"pair_transport_kappa4") ;
     register_aux_scalar(PAIR_KAPPA5_,"pair_transport_kappa5") ;
     register_aux_scalar(PAIR_RES_,"pair_residual") ;
+    #if GRACE_M1_NU_SPECIES == 5
+    register_aux_scalar(HARRY_ETA_E_,"harry_eta_e") ;
+    register_aux_scalar(HARRY_ETA_MU_,"harry_eta_mu") ;
+    register_aux_scalar(HARRY_RHO_,"harry_rate_rho") ;
+    register_aux_scalar(ARS_SECOND_WEIGHT_,"ars_second_weight") ;
+    #endif
     #endif
     #ifdef GRACE_M1_PHOTONS
     register_aux_scalar(KAPPAAPH_,"kappa_a_ph") ;

@@ -8,6 +8,7 @@
 #include <grace/system/kokkos_runtime.hh>
 #include <grace/physics/eas_harry_rates.hh>
 #include <grace/evolution/split_extrapolation.hh>
+#include <grace/evolution/ars_exchange.hh>
 #include <grace/physics/eas_kinds.hh>
 #include <grace/physics/harry_pair_kernels.hh>
 #include <grace/physics/eos/eos_storage.hh>

@@ -1,0 +1,242 @@
+# External SFHo regression. See test/check_harry_ars.py for instructions.
+IO:
+  diagnostic_output_every: -1
+  hdf5_chunk_size: 8192
+  hdf5_compression_level: 0
+  info_output_every: 1
+  info_output_max_reductions:
+  - rho
+  - temperature
+  - ye
+  - ymu
+  - c2p_err
+  info_output_min_reductions:
+  - alp
+  - ye
+  - ymu
+  info_output_norm2_reductions:
+  - z4c_H
+  - z4c_M
+  - z4c_Gamma
+  - z4c_theta
+  - z4c_Khat
+  - z4c_Bdriver
+  output_extra_quantities: true
+  output_use_hdf5: true
+  performance_metric: both
+  plane_surface_output_cell_variables:
+  - metric
+  - hydro
+  - m1
+  - rates
+  - cons
+  - diagnostics
+  plane_surface_output_every: -1
+  scalar_output_every: 1
+  scalar_output_integral:
+  - dens
+  - ye_star
+  - ymu_star
+  - Nrad1
+  - Nrad2
+  - Nrad3
+  - Nrad4
+  scalar_output_minmax:
+  - temperature
+  - ye
+  - ymu
+  scalar_output_norm2:
+  - z4c_H
+  sphere_surface_output_cell_variables:
+  - m1
+  - hydro
+  sphere_surface_output_every: -1
+  volume_output_every: -1
+  xy_plane_offset: 0.0
+  xz_plane_offset: 0.0
+  yz_plane_offset: 0.0
+amr:
+  fmr_boxes:
+  - target_level_delta: 1
+    x_max: 96
+    x_min: -96
+    y_max: 96
+    y_min: -96
+    z_max: 96
+    z_min: 0
+  - target_level_delta: 2
+    x_max: 64
+    x_min: -64
+    y_max: 64
+    y_min: -64
+    z_max: 64
+    z_min: 0
+  - target_level_delta: 3
+    x_max: 36
+    x_min: -36
+    y_max: 36
+    y_min: -36
+    z_max: 36
+    z_min: 0
+  - target_level_delta: 4
+    x_max: 16
+    x_min: -16
+    y_max: 16
+    y_min: -16
+    z_max: 16
+    z_min: 0
+  initial_refinement_level: 1
+  max_refinement_level: 6
+  n_fmr_boxes: 4
+  n_ghostzones: 4
+  npoints_block_x: 32
+  npoints_block_y: 32
+  npoints_block_z: 32
+  reflection_symmetries:
+    x: false
+    y: false
+    z: true
+  regrid_every: -1
+  xmax: 256.0
+  xmin: -256.0
+  ymax: 256.0
+  ymin: -256.0
+  zmax: 256.0
+  zmin: 0
+checkpoints:
+  checkpoint_at_startup: false
+  checkpoint_at_termination: false
+  checkpoint_dir: ./checkpoints
+  max_n_checkpoints: 3
+  walltime_interval: 6.0
+eos:
+  eos_type: leptonic
+  eps_maximum: 1000000000.0
+  leptonic:
+    add_ele_contribution: true
+    add_photon_gas: false
+    dilute_muon_suppression: false
+    table_filename: ./sfho_leptons_noele_0-5ye_ken_v3.h5
+  tabulated_eos:
+    cold_table_filename: ./cold_sfho_tmin.grace
+    linear_pressure: false
+    table_filename: ./sfho_compose_noele_0-5ye.h5
+    table_format: compose
+evolution:
+  cfl_factor: 0.19999999999999998
+  final_iteration: 6
+  final_time: 200.0
+  final_walltime: 23.5
+  force_unit_wavespeed: true
+  termination_condition: iteration
+  time_stepper: imex232
+grmhd:
+  Avec_ID:
+    A_n: 2
+    Bmax_target: 1.197285252143398e-05
+    cutoff_fact: 0.04
+    cutoff_var: press
+    is_binary: false
+    radius_1: 8
+  B_field_initialization: from_Avec
+  atmosphere:
+    rho_fl: 1.0e-14
+    temp_fl: 0.1
+  c2p:
+    entropy_backup_trigger: failure
+    max_lorentz: 50
+    tolerance: 1e-10
+    use_c2p_entropy_backup: true
+  id_type: hot_tov
+  tov:
+    dr: 1e-3
+    hot_temperature: 20.0
+    press_floor: 1e-13
+    rho_c: 0.001216
+    rho_cut: 1e-6
+m1:
+  atmosphere:
+    E_fl: 1.0e-16
+    N_fl: 1.0e-14
+    r_damping: 50.0
+  backreaction:
+    enabled: true
+  eas:
+    beta_decay: true
+    betaeq_policy: 'off'
+    bremsstrahlung: true
+    dilute_muon_cc_target: true
+    fermi_fofc: true
+    guo_response_table: ./S_Table_Tv.dat
+    harry_decay_source: table
+    kinds:
+    - neutrino_weakhub
+    leptonic_block_jacobian: true
+    muon_decay: true
+    muon_decay_kernel_cache: false
+    muon_decay_kernel_order: 16
+    muon_decay_treatment: spectral
+    pair_annihilation: true
+    pair_plasmon_model: transverse_mass
+    pair_quadrature_order: 16
+    pair_trace_iterations: 3
+    pair_treatment: evolved
+    plasmon_decay: false
+    tau_policy: none
+    temperature_correction: false
+    temperature_correction_emission: false
+    thermal_pair_kernel_cache: false
+    weakhub_format: harry
+    weakhub_table: ./BNSrangeSFHomuonic_350mev16bins_ESepannILD_CCnostim_noFF_20261123_Weakhub_ln.h5
+    weakhub_table_content: none
+name: grace
+nan_check:
+  action: abort
+  check_before_first_step: true
+  check_every: 50
+  enabled: true
+outflows:
+  detector_names:
+  - det_020
+  - det_030
+  - det_050
+  - det_075
+  - det_100
+  - det_150
+  - det_200
+spherical_surfaces:
+  n_surfaces: 7
+  spherical_detectors:
+  - name: det_020
+    radius: 20
+    resolution: 91
+  - name: det_030
+    radius: 30
+    resolution: 91
+  - name: det_050
+    radius: 50
+    resolution: 91
+  - name: det_075
+    radius: 75
+    resolution: 91
+  - name: det_100
+    radius: 100
+    resolution: 91
+  - name: det_150
+    radius: 150
+    resolution: 91
+  - name: det_200
+    radius: 200
+    resolution: 91
+system:
+  console_log_level: info
+  file_log_level: info
+  flush_logs_based_on_severity: true
+  flush_severity_level: info
+  n_device_streams: 4
+z4c:
+  eps_diss: 0.3
+  eta: 1.67
+  eta_damp_radius: 50.0
+  kappa_1: 0.04
+  kappa_damp_radius: 50.0

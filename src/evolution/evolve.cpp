@@ -31,6 +31,7 @@
 
 #include <grace/evolution/evolve.hh>
 #include <grace/evolution/split_extrapolation.hh>
+#include <grace/evolution/ars_exchange.hh>
 #include <algorithm>
 #include <grace/evolution/refluxing.hh>
 #include <grace/evolution/auxiliaries.hh>
@@ -60,12 +61,13 @@
 #include <grace/physics/z4c_helpers.hh>
 #endif
 #include <grace/physics/m1_trigger.hh>   // m1_is_active(): constexpr false without M1
+#ifdef GRACE_M1_PAIR_KERNELS
+#include <grace/physics/eas_harry_rates.hh>
+#endif
 #ifdef GRACE_ENABLE_M1
 #include <grace/physics/m1_helpers.hh>
 #include <grace/physics/m1.hh>
-#if defined(GRACE_M1_OPTICAL_DEPTH) || defined(GRACE_M1_PAIR_KERNELS)
 #include <grace/physics/eas_kinds.hh>
-#endif
 #ifdef GRACE_M1_OPTICAL_DEPTH
 #include <grace/physics/eas_optical_depth.hh>
 #endif
@@ -256,6 +258,132 @@ void evolve_impl() {
         (void)st; (void)label; (void)stage; (void)factor;   // pair tracing compiled out
         #endif
     };
+    #ifdef GRACE_ENABLE_M1
+    bool const limited_ars=use_ars_limiter(tstepper,resolve_implicit_opacity(tstepper));
+    #else
+    bool const limited_ars=tstepper=="imex232_limited";
+    #endif
+    double const ars_g=1.-1./std::sqrt(2.);
+    bool const positive_predictor=limited_ars && parser["evolution"]["ars_positive_predictor"].as<bool>();
+    double const ars_d=positive_predictor?ars_g:-2.*std::sqrt(2.)/3.;
+    auto limit_predictor=[&](var_array_t predictor) {
+#if defined(GRACE_M1_PAIR_KERNELS) && GRACE_M1_NU_SPECIES == 5 && !defined(GRACE_FREEZE_HYDRO) && !defined(GRACE_M1_PHOTONS)
+        auto const envelope=m1_equations_system_t::initialized_harry_table().envelope;
+        auto const beos=eos::get().get_eos<eos_t>();
+        double const g=ars_g, c=(1.-g)/g;
+        double const k=(1.-g)/(1.-ars_d);
+        // state_p stores the raw first exchange. Only that exchange can be
+        // shortened. Never scale the intercell transport flux independently.
+        Kokkos::parallel_for("limit_ars_exchange",
+            Kokkos::MDRangePolicy<Kokkos::Rank<GRACE_NSPACEDIM+1>,default_execution_space>(
+                {VEC(ngz,ngz,ngz),0},{VEC(nx+ngz,ny+ngz,nz+ngz),nq}),
+            KOKKOS_LAMBDA(VEC(int i,int j,int kcell),int q) {
+            // Transparent cells can have a transport-only atmosphere reset.
+            // With no collision exchange there is nothing to reweight.
+            if(aux(VEC(i,j,kcell),PAIR_ACTIVE_,q)==0.) {
+                bool changed=false;
+                for(int s=0;s<5;++s) for(int a=0;a<GRACE_N_M1_VARS;++a)
+                    changed|=state_p(VEC(i,j,kcell),ERAD1_+s*GRACE_N_M1_VARS+a,q)!=0.;
+                if(!changed) {
+                    aux(VEC(i,j,kcell),ARS_SECOND_WEIGHT_,q)=g;
+                    return;
+                }
+            }
+            metric_array_t metric;
+            FILL_METRIC_ARRAY(metric,predictor,q,VEC(i,j,kcell));
+            auto const admissible=[&](double w,bool explain=false) {
+                auto const value=[&](int v) {
+                    return predictor(VEC(i,j,kcell),v,q)+(w-c)*state_p(VEC(i,j,kcell),v,q);
+                };
+                double const D=value(DENS_);
+                if(!(D>0)) {if(explain) Kokkos::printf("ARS density %.17g\n",D);return false;}
+                double const ye=value(YESTAR_)/D,ym=value(YMUSTAR_)/D;
+                // Only constrain the source increment. Existing atmospheric
+                // transport excursions are handled by ordinary C2P recovery.
+                double const ye0=ye-w*state_p(VEC(i,j,kcell),YESTAR_,q)/D;
+                double const ym0=ym-w*state_p(VEC(i,j,kcell),YMUSTAR_,q)/D;
+                auto const inside=[](double x,double x0,double lo,double hi) {
+                    return x>=Kokkos::fmin(x0,lo)-2.e-15 && x<=Kokkos::fmax(x0,hi)+2.e-15;
+                };
+                if(!(inside(ye,ye0,beos.get_c2p_ye_min(),beos.get_c2p_ye_max()) &&
+                     inside(ym,ym0,beos.get_c2p_ymu_min(),beos.get_c2p_ymu_max()) &&
+                     inside(ye+ym,ye0+ym0,beos.get_c2p_yp_min(),beos.get_c2p_yp_max()))) {
+                    if(explain) Kokkos::printf("ARS composition D=%.17g ye=%.17g ym=%.17g\n",D,ye,ym);
+                    return false;
+                }
+                for(int s=0;s<5;++s) {
+                    int const off=s*GRACE_N_M1_VARS;
+                    m1_prims_array_t p{};
+                    p[ERADL]=value(ERAD1_+off)/metric.sqrtg();
+                    p[NRADL]=value(NRAD1_+off)/metric.sqrtg();
+                    p[FXL]=value(FRADX1_+off)/metric.sqrtg();
+                    p[FYL]=value(FRADY1_+off)/metric.sqrtg();
+                    p[FZL]=value(FRADZ1_+off)/metric.sqrtg();
+                    p[ZXL]=aux(VEC(i,j,kcell),ZVECX_,q);
+                    p[ZYL]=aux(VEC(i,j,kcell),ZVECY_,q);
+                    p[ZZL]=aux(VEC(i,j,kcell),ZVECZ_,q);
+                    // A transport flux can be superluminal even at zero
+                    // source weight. In that case test the spectrum using
+                    // the very same flux that M1 auxiliary recovery will use.
+                    // Never project E or N here or alter a shared face flux.
+                    if(p[ERADL]>0) {
+                        double const f=Kokkos::sqrt(metric.square_covec({p[FXL],p[FYL],p[FZL]}));
+                        if(f>=p[ERADL]) {
+                            double const a=.9999*p[ERADL]/f;
+                            p[FXL]*=a;p[FYL]*=a;p[FZL]*=a;
+                        }
+                    }
+                    if(!pairs::fermi_moments_admissible(p,metric,s==4?2.:1.,envelope)) {
+                        if(explain) Kokkos::printf("ARS spectrum D=%.17g species=%d E=%.17g N=%.17g Fx=%.17g dE=%.17g dN=%.17g\n",
+                            D,s,p[ERADL],p[NRADL],p[FXL],state_p(VEC(i,j,kcell),ERAD1_+off,q),state_p(VEC(i,j,kcell),NRAD1_+off,q));
+                        return false;
+                    }
+                }
+                return true;
+            };
+            double const w=ars_exchange_weight(c,admissible);
+            if(w<0.) {
+                admissible(0.,true);
+                Kokkos::printf("ARS predictor outside domain at %d %d %d block %d\n",i,j,kcell,q);
+                Kokkos::abort("No admissible sampled ARS source weight. Check transport predictor and timestep");
+            }
+            if(w!=c) {
+                auto const adjust=[&](int v) {
+                    double const change=(w-c)*state_p(VEC(i,j,kcell),v,q);
+                    predictor(VEC(i,j,kcell),v,q)+=change;
+                    // The raw stage hook below will add the remaining k share.
+                    state(VEC(i,j,kcell),v,q)+=(1.-k)*change;
+                };
+                int const matter[]={TAU_,SX_,SY_,SZ_,YESTAR_,YMUSTAR_};
+                for(int v:matter) adjust(v);
+                for(int s=0;s<5;++s) {
+                    int const rad[]={ERAD1_,FRADX1_,FRADY1_,FRADZ1_,NRAD1_};
+                    for(int v:rad) adjust(v+s*GRACE_N_M1_VARS);
+                }
+            }
+            aux(VEC(i,j,kcell),ARS_SECOND_WEIGHT_,q)=ars_second_weight(g,w);
+#ifdef GRACE_M1_PHYSICS_OUTPUT
+            int const diag[]={M1_HEATCOOL_,M1_LEPTON_SOURCE_,M1_MUON_SOURCE_};
+            for(int v:diag) aux(VEC(i,j,kcell),v,q)*=w;
+#endif
+        });
+#ifdef GRACE_LEPTON_PROFILE
+        source_profile::budget weights;
+        Kokkos::parallel_reduce("ars_weight_audit",
+            Kokkos::MDRangePolicy<Kokkos::Rank<GRACE_NSPACEDIM+1>,default_execution_space>(
+                {VEC(ngz,ngz,ngz),0},{VEC(nx+ngz,ny+ngz,nz+ngz),nq}),
+            KOKKOS_LAMBDA(VEC(int i,int j,int k),int q,source_profile::budget& sum) {
+                double const mass=predictor(VEC(i,j,k),DENS_,q)/(idx(0,q)*idx(1,q)*idx(2,q));
+                bool const limited=aux(VEC(i,j,k),ARS_SECOND_WEIGHT_,q)>g+1.e-12;
+                sum.v[0]+=mass;
+                sum.v[1]+=limited?mass:0.;
+                sum.v[2]+=limited?1.:0.;
+            },weights);
+        std::ofstream log("ars_weights_rank"+std::to_string(parallel::mpi_comm_rank())+".dat",std::ios::app);
+        log<<std::setprecision(17)<<t<<' '<<weights.v[0]<<' '<<weights.v[1]<<' '<<weights.v[2]<<'\n';
+#endif
+#endif
+    };
     auto imex_explicit = [&] ( double c
                              , var_array_t& nw, var_array_t& od
                              , staggered_variable_arrays_t& snw, staggered_variable_arrays_t& sod
@@ -263,6 +391,7 @@ void evolve_impl() {
         ++explicit_stage;
         trace_stage(od,"explicit-input",explicit_stage,c);
         advance_substep<eos_t>(t,dt,c,nw,od,snw,sod) ;
+        if(limited_ars && explicit_stage==2 && m1_is_active()) limit_predictor(nw);
         trace_stage(nw,"explicit-raw",explicit_stage,c);
         amr::apply_boundary_conditions(nw,snw,od,sod,dt,c) ;
         trace_stage(nw,"explicit-after-bc",explicit_stage,c);
@@ -275,7 +404,7 @@ void evolve_impl() {
             // and pair material, but builds its own collision kernels. The next
             // explicit flux and eikonal update use fresh post-implicit opacities.
             compute_auxiliary_quantities<eos_t>(nw, snw, aux, /*clamp_to_atmo=*/false,
-                                                 /*compute_pair_transport=*/tstepper!="imex232" && !collision_next) ;
+                                                 /*compute_pair_transport=*/tstepper!="imex232" && !limited_ars && !collision_next) ;
         }
         trace_stage(nw,"explicit-after-aux",explicit_stage,c);
     } ;
@@ -290,6 +419,8 @@ void evolve_impl() {
         advance_implicit_substep<eos_t>(t,dt,c,nw,od,snw,sod,leptonic_seed) ;
         trace_stage(nw,"implicit-raw",implicit_stage,c);
         hook() ;
+        if(limited_ars && implicit_stage==2)
+            amr::apply_boundary_conditions(nw,snw,nw,snw,dt,0.);
         trace_stage(nw,"implicit-before-aux",implicit_stage,c);
         if ( m1_is_active() )
             compute_auxiliary_quantities<eos_t>(nw, snw, aux, /*clamp_to_atmo=*/false) ;
@@ -694,12 +825,25 @@ void evolve_impl() {
         enforce_algebraic_constraints_after_bc(state) ;
         compute_auxiliary_quantities<eos_t>(state, sstate, aux) ;
         /* done */
-    } else if (tstepper == "imex232" ) {
+    } else if (tstepper == "imex232" || limited_ars) {
+        if(limited_ars) {
+#if defined(GRACE_M1_PAIR_KERNELS) && GRACE_M1_NU_SPECIES == 5 && !defined(GRACE_FREEZE_HYDRO) && !defined(GRACE_M1_PHOTONS)
+            if(get_pair_treatment()!=pair_treatment_t::evolved ||
+               get_muon_decay_treatment()!=muon_decay_treatment_t::spectral ||
+               !get_param<bool>("m1","eas","pair_annihilation"))
+                ERROR("The ARS limiter requires evolved pairs, pair annihilation and spectral or table decay");
+#else
+            ERROR("imex232_limited requires five species, pair kernels and evolving matter without photon transport");
+#endif
+        }
         // ARS(2,3,2) (Ascher, Ruuth & Spiteri 1997): 2 implicit solves, 3 explicit evaluations,
         // order 2, L-stable; the explicit part has RK3's stability polynomial.  advance_substep ADDS
         // c dt X(old) in place, so stage derivatives are buffer differences taken in the raw-stage hooks.
-        double const g = 1.0 - 1.0/sqrt(2.0) ;
-        double const d = -2.0*sqrt(2.0)/3.0 ;
+        double const g = ars_g ;
+        // d=g gives a nonnegative transport combination without changing
+        // the final weights or the two second-order stage times. Only the
+        // original d gives the RK3 stability polynomial.
+        double const d = ars_d ;
         double const c = (1.0-g)/g ;
         double const k = (1.0-g)/(1.0-d) ;
         auto& stage  = grace::variable_list::get().getstagingbuffer() ;
@@ -716,6 +860,23 @@ void evolve_impl() {
             linop_apply(r2, r2, s0, state_p, sr2, sr2, ss0, sstate_p, 1.0, c, -c) ;
             linop_apply(state, state, s0, state_p, sstate, sstate, ss0, sstate_p, 1.0, c, -c) ;
             linop_apply(state, state, r2, sstate, sstate, sr2, 1.0, -k) ;
+#if defined(GRACE_M1_PAIR_KERNELS) && GRACE_M1_NU_SPECIES == 5 && !defined(GRACE_FREEZE_HYDRO) && !defined(GRACE_M1_PHOTONS)
+            if(limited_ars && m1_is_active()) {
+                // R1 is dead after this hook. Reuse its interior storage for
+                // the raw collision exchange before auxiliary recovery of xi1.
+                Kokkos::parallel_for("save_ars_exchange",
+                    Kokkos::MDRangePolicy<Kokkos::Rank<GRACE_NSPACEDIM+1>,default_execution_space>(
+                        {VEC(ngz,ngz,ngz),0},{VEC(nx+ngz,ny+ngz,nz+ngz),nq}),
+                    KOKKOS_LAMBDA(VEC(int i,int j,int k),int q) {
+                        auto const save=[&](int v) {
+                            state_p(VEC(i,j,k),v,q)=s0(VEC(i,j,k),v,q)-state_p(VEC(i,j,k),v,q);
+                        };
+                        int const matter[]={DENS_,TAU_,SX_,SY_,SZ_,YESTAR_,YMUSTAR_};
+                        for(int v:matter) save(v);
+                        for(int a=0;a<5*GRACE_N_M1_VARS;++a) save(ERAD1_+a);
+                    });
+            }
+#endif
         }) ;
         // R2 = r2 + (1-d) dt X(xi1)
         imex_explicit(1.0-d, r2, s0, sr2, ss0, false, [&] {
@@ -2302,6 +2463,10 @@ void advance_implicit_substep( double const t, double const dt, double const dtf
         ) ;
 #endif
     m1_equations_system_t m1_eq_system(old_state,old_stag_state,aux) ;
+    auto const stepper=get_param<std::string>("evolution","time_stepper");
+    auto const opacity_mode=resolve_implicit_opacity(stepper);
+    if(opacity_mode==implicit_opacity_t::grey)
+        m1_eq_system.enable_grey_iteration(get_param<bool>("m1","eas","temperature_correction_emission"));
     #ifdef GRACE_M1_PAIR_KERNELS
     bool const evolved_pairs=get_pair_treatment()==pair_treatment_t::evolved;
     bool const coupled_leptons=evolved_pairs && (get_spectral_muon_decay() || get_harry_table_mode());
@@ -2313,6 +2478,8 @@ void advance_implicit_substep( double const t, double const dt, double const dtf
     bool const thermal_cache=get_thermal_pair_kernel_cache();
     bool const block_jacobian=get_leptonic_block_jacobian();
     bool const grey_decay=get_grey_muon_decay();
+    bool const second_ars=use_ars_limiter(stepper,opacity_mode) && leptonic_seed.data()!=nullptr;
+    double const rate_mass_scale=get_param<double>("coordinate_system","mass_scale");
     #if GRACE_M1_NU_SPECIES >= 3
     // Separate small-tile launch: do not impose the ordinary 256-thread
     // source kernel's GPU launch bounds on the spectral kernel scratch space.
@@ -2331,6 +2498,25 @@ void advance_implicit_substep( double const t, double const dt, double const dtf
                 // One kernel per cell and launch: the nu_mu pair (or the four-species network) and the
                 // tau aggregate share its quadrature grid; the aggregate takes the symmetrized matrix.
                 int const bits=m1_eq_system.pair_active(q,VEC(i,j,k));
+                double weight=dtfact;
+                harry_trial_opacity spectra[5];
+                harry_trial_opacity const* opacity=nullptr;
+                if(second_ars && i>=ngz && i<nx+ngz && j>=ngz && j<ny+ngz && k>=ngz && k<nz+ngz)
+                    weight=aux(VEC(i,j,k),ARS_SECOND_WEIGHT_,q);
+                if(opacity_mode==implicit_opacity_t::grey && bits) {
+                    for(int s=0;s<5;++s) spectra[s].grey=m1_eq_system.grey_response(s,q,VEC(i,j,k));
+                    // The aggregate pair solver advances one copy of each tau species.
+                    spectra[4].grey.floor_E/=2.; spectra[4].grey.floor_N/=2.;
+                    opacity=spectra;
+                }
+                if(opacity_mode==implicit_opacity_t::harry && bits) {
+                    integrate_harry_opacity<true>(m1_eq_system.harry_table,
+                        aux(VEC(i,j,k),HARRY_RHO_,q),aux(VEC(i,j,k),TEMP_,q),
+                        aux(VEC(i,j,k),YE_,q),aux(VEC(i,j,k),YMU_,q),
+                        aux(VEC(i,j,k),HARRY_ETA_E_,q),aux(VEC(i,j,k),HARRY_ETA_MU_,q),
+                        rate_mass_scale,nullptr,spectra);
+                    opacity=spectra;
+                }
                 pairs::kernel shared; bool have=false;
                 if((bits&7) && !m1_eq_system.harry_table.n_groups) {
                     auto const mat=m1_eq_system.pair_material(q,VEC(i,j,k));
@@ -2340,13 +2526,17 @@ void advance_implicit_substep( double const t, double const dt, double const dtf
                 }
                 pairs::kernel const* kern=have?&shared:nullptr;
                 if(coupled_leptons)
-                    m1_eq_system.compute_leptonic_implicit_update(q,VEC(i,j,k),_idx,new_state,dt,dtfact,
-                                                                  pair_order,decay_order,kern,leptonic_seed,lagged_leptons,singlepass_leptons,decay_cache,thermal_cache,block_jacobian,grey_decay);
+                    m1_eq_system.compute_leptonic_implicit_update(q,VEC(i,j,k),_idx,new_state,dt,weight,
+                                                                  pair_order,decay_order,kern,leptonic_seed,lagged_leptons,singlepass_leptons,decay_cache,thermal_cache,block_jacobian,grey_decay,opacity);
                 else m1_eq_system.compute_pair_implicit_update<2,3>(q,VEC(i,j,k),_idx,new_state,dt,dtfact,pair_order,kern,thermal_cache);
                 if(have) shared.symmetrize();
-                m1_eq_system.compute_pair_implicit_update<4,4,2>(q,VEC(i,j,k),_idx,new_state,dt,dtfact,pair_order,kern,thermal_cache);
+                m1_eq_system.compute_pair_implicit_update<4,4,2>(q,VEC(i,j,k),_idx,new_state,dt,weight,pair_order,kern,thermal_cache,opacity?opacity+4:nullptr);
                 #else
-                m1_eq_system.compute_pair_implicit_update<2,2,4>(q,VEC(i,j,k),_idx,new_state,dt,dtfact,pair_order,nullptr,thermal_cache);
+                harry_trial_opacity aggregate;
+                aggregate.grey=m1_eq_system.grey_response(2,q,VEC(i,j,k));
+                aggregate.grey.floor_E/=4.; aggregate.grey.floor_N/=4.;
+                m1_eq_system.compute_pair_implicit_update<2,2,4>(q,VEC(i,j,k),_idx,new_state,dt,dtfact,pair_order,nullptr,thermal_cache,
+                    aggregate.grey.scale>0.?&aggregate:nullptr);
                 #endif
             });
         check_pair_failures(m1_eq_system.pair_failures,old_state,aux,"implicit",dt*dtfact);

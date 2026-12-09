@@ -47,6 +47,7 @@
 #include <grace/utils/riemann_solvers.hh>
 #include <grace/physics/m1_helpers.hh>
 #include <grace/physics/m1_number_flux.hh>
+#include <grace/physics/harry_trial_opacity.hh>
 #ifdef GRACE_M1_PAIR_KERNELS
 #include <grace/physics/neutrino_pair_update.hh>
 #include <grace/physics/neutrino_leptonic_update.hh>
@@ -89,6 +90,27 @@ struct m1_equations_system_t
     #endif
     public:
     bool fermi_fofc=false;
+    bool iterate_grey=false, iterate_emission=false;
+    device_coordinate_system opacity_coords{};
+    void enable_grey_iteration(bool emission) {
+        iterate_grey=true;
+        iterate_emission=emission;
+        atmo_params=get_m1_atmo_params();
+        opacity_coords=coordinate_system::get().get_device_coord_system();
+    }
+
+    KOKKOS_INLINE_FUNCTION grey_temperature_response grey_response(int s,int q,VEC(int i,int j,int k)) const {
+        if(!iterate_grey) return {};
+        int const a=s<2?s:(s==GRACE_M1_NU_SPECIES-1?2:-1);
+        if(a<0) return {}; // the historical correction excludes both muon species
+        double const scale=this->_aux(VEC(i,j,k),GREY_SCALE_E_+a,q);
+        if(!(scale>0.)) return {};
+        double rtp[3];
+        opacity_coords.get_physical_coordinates_sph(i,j,k,q,rtp);
+        double const tol=1.+atmo_params.atmo_tol;
+        return {scale,this->_aux(VEC(i,j,k),GREY_FACTOR_E_+a,q),a==2,iterate_emission,
+                tol*atmo_params.E_floor(rtp[0]),tol*atmo_params.N_floor(rtp[0])};
+    }
 
     #ifdef GRACE_M1_PAIR_KERNELS
     pairs::failure_buffer pair_failures;
@@ -478,14 +500,39 @@ struct m1_equations_system_t
      */
     template< int ispec >
     void KOKKOS_INLINE_FUNCTION
-    compute_implicit_update( const int q
+    compute_implicit_update(int q,VEC(int i,int j,int k),scalar_array_t<GRACE_NSPACEDIM> const idx,
+                            var_array_t const state_new,double dt,double dtfact) const {
+        auto const response=grey_response(ispec,q,VEC(i,j,k));
+        // The ordinary solver eliminates number analytically at fixed rates.
+        // Solve the remaining scalar consistency equation by bracketed secant.
+        // Each trial starts from the original stage, with no accumulated exchange.
+        double f=response.incoming,lo=1.,hi=Kokkos::fmax(1.,.25*response.scale*response.scale);
+        double prev=0.,prev_r=0.;
+        for(int pass=0;pass<64;++pass) {
+            double mean=0.;
+            fixed_implicit_update<ispec>(q,VEC(i,j,k),idx,state_new,dt,dtfact,response,f,mean);
+            if(!(response.scale>0.)) return;
+            double const target=response.factor(mean),r=target-f;
+            if(Kokkos::fabs(r)<=1.e-10*f) return;
+            if(r>0.) lo=f; else hi=f;
+            double next=target;
+            if(pass && r!=prev_r) next=f-r*(f-prev)/(r-prev_r);
+            if(!(next>=lo && next<=hi) || next==f || (pass>8 && pass%2))
+                next=.5*(lo+hi);
+            prev=f;prev_r=r;f=next;
+        }
+        Kokkos::abort("Grey temperature correction failed to converge in ordinary M1 solve");
+    }
+
+    template<int ispec>
+    KOKKOS_INLINE_FUNCTION void fixed_implicit_update( const int q
                          , VEC( const int i
                          ,      const int j
                          ,      const int k)
                          , grace::scalar_array_t<GRACE_NSPACEDIM> const idx
                          , grace::var_array_t const state_new
                          , double const dt
-                         , double const dtfact ) const
+                         , double const dtfact, grey_temperature_response response,double factor,double& mean ) const
     {
         using namespace grace  ;
         using namespace Kokkos ;
@@ -504,6 +551,7 @@ struct m1_equations_system_t
         /**************************************************************************************************/
         // No collision term -> the implicit update is exactly the identity, and
         // the caller deep-copies old->new, so returning leaves U = W and N.
+        if(response.scale>0.) response.apply(factor,eas[KAL],eas[KANL],eas[KSL],eas[ETAL],eas[ETANL]);
         constexpr double eas_negligible = M1_EAS_NEGLIGIBLE ;
         const bool no_collision = eas[KAL]   < eas_negligible
                                && eas[KSL]   < eas_negligible
@@ -646,6 +694,7 @@ struct m1_equations_system_t
         cl.get_N_implicit_update(
             prims, eas, dt, dtfact, &N, &dN
         ) ;
+        mean=response.populated(U0,N)?cl.J*cl.Gamma/N:0.;
         state_new(VEC(i,j,k),m1_nrad_idx<ispec>(),q)  = metric.sqrtg() * N ;
 #ifdef GRACE_M1_DIAGNOSTICS
         // Solver record, sticky over the step's stages (layout: m1_implicit_err_bits_t).
@@ -729,7 +778,7 @@ struct m1_equations_system_t
     KOKKOS_INLINE_FUNCTION void compute_pair_implicit_update(
         int q, VEC(int i,int j,int k), scalar_array_t<GRACE_NSPACEDIM> const idx,
         var_array_t state_new, double dt, double dtfact, int order,
-        pairs::kernel const* prebuilt=nullptr,bool thermal_cache=false) const {
+        pairs::kernel const* prebuilt=nullptr,bool thermal_cache=false,harry_trial_opacity const* opacity=nullptr) const {
         int const bits=int(this->_aux(VEC(i,j,k),PAIR_ACTIVE_,q))&7;   // thermal channels only
         if(bits==0) {
             compute_implicit_update<sa>(q,VEC(i,j,k),idx,state_new,dt,dtfact);
@@ -783,7 +832,7 @@ struct m1_equations_system_t
             kernel=&local;
         }
         double residual=0;
-        if(!pairs::implicit_update(*kernel,metric,p,eas,old,out,dt*dtfact,residual)) {
+        if(!pairs::implicit_update(*kernel,metric,p,eas,old,out,dt*dtfact,residual,nullptr,opacity,sa!=sb)) {
             diag.code=pairs::failure_code::implicit_solve;
             diag.residual=residual;
             fail();
@@ -806,14 +855,15 @@ struct m1_equations_system_t
         int q,VEC(int i,int j,int k),scalar_array_t<GRACE_NSPACEDIM> const idx,
         var_array_t state_new,double dt,double dtfact,int order,int decay_order,
         pairs::kernel const* prebuilt=nullptr,var_array_t const& seed_state={},bool lagged=false,bool singlepass=false,
-        bool decay_cache=false,bool thermal_cache=false,bool block_jacobian=false,bool grey_decay=0) const {
+        bool decay_cache=false,bool thermal_cache=false,bool block_jacobian=false,bool grey_decay=0,
+        harry_trial_opacity const* opacity=nullptr) const {
         if(!(int(this->_aux(VEC(i,j,k),PAIR_ACTIVE_,q))&8)) {   // no decay in this cell
-            if(harry_table.n_groups) compute_pair_implicit_update<0,1>(q,VEC(i,j,k),idx,state_new,dt,dtfact,order,nullptr,false);
+            if(harry_table.n_groups) compute_pair_implicit_update<0,1>(q,VEC(i,j,k),idx,state_new,dt,dtfact,order,nullptr,false,opacity);
             else {
             compute_implicit_update<0>(q,VEC(i,j,k),idx,state_new,dt,dtfact);
             compute_implicit_update<1>(q,VEC(i,j,k),idx,state_new,dt,dtfact);
             }
-            compute_pair_implicit_update<2,3>(q,VEC(i,j,k),idx,state_new,dt,dtfact,order,prebuilt,thermal_cache);
+            compute_pair_implicit_update<2,3>(q,VEC(i,j,k),idx,state_new,dt,dtfact,order,prebuilt,thermal_cache,opacity?opacity+2:nullptr);
             return;
         }
         metric_array_t metric; FILL_METRIC_ARRAY(metric,this->_state,q,VEC(i,j,k));
@@ -871,13 +921,13 @@ struct m1_equations_system_t
             ? pairs::leptonic_singlepass_update(*thermal,decay,bits!=0,metric,p,eas,old,out,dt*dtfact,residual,have_seed?seed:nullptr,ep)
             : lagged
             ? pairs::leptonic_lagged_update(*thermal,decay,bits!=0,metric,p,eas,old,out,dt*dtfact,residual,have_seed?seed:nullptr,nullptr,nullptr,block_jacobian,ep)
-            : pairs::leptonic_implicit_update(*thermal,decay,bits!=0,metric,p,eas,old,out,dt*dtfact,residual,have_seed?seed:nullptr,false,block_jacobian,ep);
+            : pairs::leptonic_implicit_update(*thermal,decay,bits!=0,metric,p,eas,old,out,dt*dtfact,residual,have_seed?seed:nullptr,false,block_jacobian,ep,nullptr,opacity);
         if(!solved) {
             if(!singlepass && !lagged) {
                 pairs::leptonic_diagnostic trace;
                 double ignored[20],diagnostic_residual=0;
                 pairs::leptonic_implicit_update(*thermal,decay,bits!=0,metric,p,eas,old,ignored,
-                    dt*dtfact,diagnostic_residual,have_seed?seed:nullptr,false,block_jacobian,ep,&trace);
+                    dt*dtfact,diagnostic_residual,have_seed?seed:nullptr,false,block_jacobian,ep,&trace,opacity);
                 Kokkos::printf("Leptonic implicit failure q=%d dt=%.17g T=%.17g phase=%d continuation=%d species=%d fit=%d Newton=%d iteration=%d n=%.17g J=%.17g residual=%.17g\n",
                     int(q),dt*dtfact,mat.T,trace.phase,trace.continuation,trace.species,
                     int(trace.reconstruction.code),trace.nonlinear.stage,trace.nonlinear.iteration,
@@ -892,7 +942,10 @@ struct m1_equations_system_t
         for(int s=0;s<4;++s) {
             m1_closure_t cl{p[s],metric};
             cl.update_closure(out[5*s],{out[5*s+1],out[5*s+2],out[5*s+3]},0,true);
-            double const qn=out[5*s+4]-old[5*s+4]-dt*dtfact*metric.alp()*(eas[s][ETANL]-eas[s][KANL]*out[5*s+4]/cl.Gamma);
+            double const n=out[5*s+4]/cl.Gamma;
+            if(opacity && !opacity[s].refresh(cl.J,n,eas[s][KAL],eas[s][KANL],eas[s][KSL],
+                    eas[s][ETAL],eas[s][ETANL],nullptr,out[5*s],out[5*s+4])) Kokkos::abort("Invalid accepted grey mean");
+            double const qn=out[5*s+4]-old[5*s+4]-dt*dtfact*metric.alp()*(eas[s][ETANL]-eas[s][KANL]*n);
             defect+=(s==0 || s==2?1:-1)*qn;
         }
         this->_aux(VEC(i,j,k),PAIR_DECAY_DQ_,q)=metric.sqrtg()*defect;

@@ -193,7 +193,7 @@ variable_list_impl_t::variable_list_impl_t()
     int n_staging_bufs{0} ;  
     if ( tstepper == "rk3" or tstepper == "imex_split" or tstepper == "imex222" or tstepper=="rk4") {
         n_staging_bufs = 1 ; 
-    } else if ( tstepper == "imex232" or tstepper == "imex_split2" ) {
+    } else if ( tstepper == "imex232" or tstepper == "imex232_limited" or tstepper == "imex_split2" ) {
         n_staging_bufs = 2 ;
     } else if ( tstepper == "imex333" or tstepper == "imex343" ) {
         n_staging_bufs = 3 ;

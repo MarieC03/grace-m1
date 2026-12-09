@@ -4,6 +4,7 @@
 #include <grace/physics/neutrino_pair_collision.hh>
 #include <grace/physics/m1_helpers.hh>
 #include <grace/physics/harry_spectral_table.hh>
+#include <grace/physics/harry_trial_opacity.hh>
 #include <cstdint>
 
 namespace grace::pairs {
@@ -147,7 +148,8 @@ struct species_trial_cache {
 
     KOKKOS_INLINE_FUNCTION bool update(
         grid const& g, metric_array_t const& metric, m1_prims_array_t const& base,
-        m1_eas_array_t const& eas, double const* u,diagnostic* trace=nullptr,bool need_shape=false) {
+        m1_eas_array_t const& eas, double const* u,diagnostic* trace=nullptr,bool need_shape=false,
+        harry_trial_opacity const* opacity=nullptr) {
         bool same=valid;
         for(int v=0;v<5 && same;++v)
             same=moments[v]==Kokkos::bit_cast<std::uint64_t>(u[v]);
@@ -167,9 +169,12 @@ struct species_trial_cache {
         double const n=u[4]/closure.Gamma;
         if(!reconstruct(g,n/number_unit,J/energy_unit,f,trace,need_shape?shape:nullptr)) return false;
         double energy_momentum[4];
-        closure.get_implicit_sources(eas,energy_momentum);
+        auto current=eas;
+        if(opacity && !opacity->refresh(J,n,current[KAL],current[KANL],current[KSL],
+                                         current[ETAL],current[ETANL],nullptr,u[0],u[4])) return false;
+        closure.get_implicit_sources(current,energy_momentum);
         for(int v=0;v<4;++v) ordinary[v]=energy_momentum[v];
-        ordinary[4]=metric.alp()*(eas[ETANL]-eas[KANL]*n);
+        ordinary[4]=metric.alp()*(current[ETANL]-current[KANL]*n);
         W=closure.W; E=closure.E; vdotF=closure.vdotF;
         vD=closure.vD; HD=closure.HD;
         for(int v=0;v<5;++v) moments[v]=Kokkos::bit_cast<std::uint64_t>(u[v]);
@@ -214,7 +219,7 @@ KOKKOS_INLINE_FUNCTION bool implicit_update(
     kernel const& k, metric_array_t const& metric,
     m1_prims_array_t const (&base)[2], m1_eas_array_t const (&eas)[2],
     double const (&old)[10], double (&out)[10], double h, double& residual,
-    double const* alternate_seed=nullptr)
+    double const* alternate_seed=nullptr,harry_trial_opacity const* opacity=nullptr,bool distinct=false)
 {
     GRACE_SOURCE_PROFILE(thermal_solve);
     if(h==0) { for(int i=0;i<10;++i) out[i]=old[i]; residual=0; return true; }
@@ -238,7 +243,9 @@ KOKKOS_INLINE_FUNCTION bool implicit_update(
     auto const rhs=[&](double const* u, double* source) {
         for(int s=0;s<2;++s) {
             int const b=5*s;
-            if(!trial[s].update(k.g,metric,base[s],eas[s],u+b)) return false;
+            // The aggregate copies share a spectrum. Distinct partners have separate CC bins.
+            if(!trial[s].update(k.g,metric,base[s],eas[s],u+b,nullptr,false,
+                                opacity?opacity+(distinct?s:0):nullptr)) return false;
             for(int v=0;v<5;++v) source[b+v]=trial[s].ordinary[v];
         }
         auto const ps=evaluate(k,trial[0].f,trial[1].f);
@@ -298,6 +305,30 @@ KOKKOS_INLINE_FUNCTION bool implicit_update(
     // Project the two solved number equations onto their common pair increment.
     // Do not reapply h*S_N explicitly: that would amplify the final residual
     // by the stiffness. Recheck the FULL nonlinear residual after projection.
+    if(opacity && distinct) {
+        // With decay disabled each flavor pair still has one common number
+        // increment. Correct its difference along the scaled residual gradient.
+        for(int pass=0;;++pass) {
+            double q[2],grad[2],norm=0.;
+            for(int s=0;s<2;++s) {
+                int const b=5*s;
+                m1_closure_t cl{base[s],metric};
+                cl.update_closure(out[b],{out[b+1],out[b+2],out[b+3]},0,true);
+                auto a=eas[s];
+                double slope,n=out[b+4]/cl.Gamma;
+                if(!opacity[s].refresh(cl.J,n,a[KAL],a[KANL],a[KSL],a[ETAL],a[ETANL],&slope)) return false;
+                q[s]=out[b+4]-old[b+4]+h*metric.alp()*(n*a[KANL]-a[ETANL]);
+                grad[s]=scale[b+4]*(1.+h*metric.alp()*slope/cl.Gamma);
+                norm+=out[b+4]+old[b+4]+h*metric.alp()*(n*a[KANL]+a[ETANL]);
+            }
+            if(Kokkos::fabs(q[0]-q[1])<=2.e-14*norm) break;
+            double const den=grad[0]*grad[0]+grad[1]*grad[1];
+            if(pass>=6 || !(den>0.)) return false;
+            double const delta=(q[0]-q[1])/den;
+            out[4]-=scale[4]*grad[0]*delta;
+            out[9]+=scale[9]*grad[1]*delta;
+        }
+    } else {
     double d[2], b[2], common=0;
     for(int s=0;s<2;++s) {
         m1_closure_t cl{base[s],metric};
@@ -307,6 +338,7 @@ KOKKOS_INLINE_FUNCTION bool implicit_update(
         common+=0.5*(d[s]*out[5*s+4]-b[s]);
     }
     for(int s=0;s<2;++s) out[5*s+4]=(b[s]+common)/d[s];
+    }
     for(int i=0;i<10;++i) x[i]=out[i]/scale[i];
     double r[10]; if(!fun(x,r)) return false;
     residual=0;

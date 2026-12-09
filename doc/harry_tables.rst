@@ -181,6 +181,107 @@ the flux. A positive mean can also exceed the spectral fit range. For the
 November 23 grid the largest positive-temperature mean is 296.16 MeV,
 the ratio of the third and second quadrature moments for constant occupation.
 
+Iterated ARS update
+~~~~~~~~~~~~~~~~~~~
+
+For five evolving species with Harry rates, evolved pairs, pair annihilation
+and table or spectral muon decay, rebuild the pair-kernel executable and use
+the following settings in an existing Harry input::
+
+   evolution:
+     time_stepper: imex232
+     cfl_factor: 0.2
+     ars_source_limiter: auto
+     ars_positive_predictor: false
+   m1:
+     eas:
+       implicit_opacity: auto
+
+Merge those keys into the existing sections. Both auto selections are
+defaults. Harry's standard five-species setup now iterates opacities and
+enables conservative source limiting. The older ``imex232_limited`` name
+continues to enable that limiter. Select ``implicit_opacity: frozen`` with
+``imex232`` and the automatic limiter to reproduce the original method.
+For controlled comparisons, quote ``"off"`` or ``"on"`` to override the
+limiter independently in a supported setup. Startup prints both choices.
+Other time steppers retain their existing integration.
+
+The original frozen method evaluates the grey opacities from the incoming
+stage spectrum and holds them fixed
+while solving for the outgoing radiation. In a stiff cell the comoving
+mean energy J/n can change substantially during that solve. Even a small
+number residual for fixed rates can then give a large error in composition.
+
+The updated method keeps the two ARS implicit stages. In each active Harry
+cell it interpolates the energy bins once per solve and reweights CC energy
+and number absorption and elastic scattering at each distinct trial
+spectrum, including Jacobian probes. The number balance correction includes
+the derivative of the weighted opacity at fixed J. The final residual uses
+the updated spectrum. Matter, emissivities and degeneracy parameters stay
+fixed within each solve. This remains a grey approximation.
+
+Write g = 1 - 1/sqrt(2). If the second predictor fails the composition
+or finite-spectrum check, GRACE tries smaller weights w on the entire
+first exchange, including matter feedback. It applies the same change to
+the final combination and gives the second solve (1 - g w) times the
+timestep. The ordinary weight is (1 - g)/g. Shared transport fluxes are
+unchanged. The check uses the previous velocity and the usual flux cap.
+It cannot guarantee primitive recovery or repair arbitrary transport
+errors. GRACE stops if none of the sampled weights is admissible.
+Profiling builds record the affected mass and cell count in
+``ars_weights_rank*.dat``. The grey correction uses six auxiliary doubles
+per cell. Five-species pair builds also allocate four for the Harry rate
+state and ARS weight, totaling 80 extra bytes per cell including ghosts.
+
+If transport alone makes the predictor inadmissible, the optional
+``ars_positive_predictor: true`` uses g and 1-g as transport weights.
+This changes the explicit stability polynomial. Recheck stability with
+the intended grid and spacetime evolution. Limiting and frozen matter
+can reduce the observed order. The method has no demonstrated uniform
+second-order accuracy in stiff matter.
+
+Run ``harry_validation`` with a real Harry parfile and the filter
+``[harry_implicit_opacity]`` to check weight selection, spectral averages,
+the number derivative and the implicit residual against fresh rate
+evaluation. On the 20 MeV Z4/WENOZ star with spacing 0.25, the mass-weighted
+muon loss at code time 0.3 was 8.6305e-5 at CFL 0.2 and 8.6929e-5 at
+CFL 0.1. No source weight reduction occurred in these short runs. At
+CFL 0.2 the first sampled loss exceeded the refined estimate by about
+20 percent. Check transients as well as endpoints.
+The external regression uses ``test/configs/harry_hot_ars.yaml`` and
+``test/check_harry_ars.py`` to check both samples, stage traces and
+the integrated lepton family budgets.
+
+Historical grey and analytic rates
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With ``temperature_correction: false`` the ordinary grey rates are independent
+of the radiation iterate at fixed matter. Automatic mode keeps those rates
+fixed. With the correction enabled, the solver divides out the incoming
+factor and applies the factor at the trial comoving mean. It updates electron
+flavor absorption and scattering, and only scattering for the aggregate
+heavy species. Muon flavor rates retain the historical prescription.
+The optional emission correction follows the trial factor when supported.
+Evolved pair and decay kernels continue to use their existing partner model.
+
+The connected solve includes the correction in Newton and the number
+balance projection. The ordinary single-species solve instead solves a
+scalar consistency equation around the fixed-rate implicit update. Every
+trial starts from the same incoming moments. The explicit thin-cell option,
+if compiled, still uses its existing thin-cell update for a trial.
+Historical equilibrium, lagged and single-pass partner comparisons and
+vacuum decay with emission correction retain frozen rates in automatic
+mode, with a warning. Harry runs with all thermal channels disabled also
+retain frozen rates. Explicit ``iterated`` rejects unsupported combinations.
+For five evolving species with evolved pairs, pair annihilation and spectral
+decay, automatic limiting also protects the iterated historical rates. The
+historical pair grid uses the continuum Fermi bound in the predictor check.
+An implicit update of the correction does not change the underlying grey
+spectrum model. Check timestep convergence separately for each provider.
+
+Split updates
+~~~~~~~~~~~~~
+
 ``imex_split`` advances collisions and matter feedback for half a timestep,
 advances transport for the full timestep with SSPRK3, then repeats the
 collision half step with refreshed matter. Both collision solves use

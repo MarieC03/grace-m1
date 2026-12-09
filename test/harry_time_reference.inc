@@ -30,7 +30,7 @@ struct rest_cell {
     // h=0 returns the instantaneous RHS. h>0 runs the existing frozen-rate
     // backward Euler solve. Independent arguments isolate what is lagged.
     bool eval(moments10 const& u,moments10 const& matter,moments10 const& spectrum,
-              double h,moments10& result,moments10 const* seed=nullptr) const {
+              double h,moments10& result,moments10 const* seed=nullptr,bool iterate=false) const {
         state s;
         if(!recover(matter,s)) return false;
         auto F=rate_state(eos,s,true);
@@ -62,8 +62,11 @@ struct rest_cell {
             ot[0]=ot[5]=u[8];ot[4]=ot[9]=u[9];
             double guess[20]{};
             if(seed) for(int a=0;a<4;++a) {guess[5*a]=(*seed)[2*a];guess[5*a+4]=(*seed)[2*a+1];}
-            if(!leptonic_implicit_update(k[1],decay,true,metric,p,rates,old,next,h,res,seed?guess:nullptr,false,true,&k[0])
-               || !implicit_update(k[2],metric,pt,tau,ot,nt,h,res)) return false;
+            harry_trial_opacity bins[5];
+            if(iterate) integrate_harry_opacity<true>(hh,F.rho_code*F.harry_density_factor,F.temp_mev,
+                F.ye,F.ymu,harry_cc_eta(F,0),harry_cc_eta(F,2),F.mass_scale,nullptr,bins);
+            if(!leptonic_implicit_update(k[1],decay,true,metric,p,rates,old,next,h,res,seed?guess:nullptr,false,true,&k[0],nullptr,iterate?bins:nullptr)
+               || !implicit_update(k[2],metric,pt,tau,ot,nt,h,res,nullptr,iterate?bins+4:nullptr)) return false;
             for(int a=0;a<4;++a) {result[2*a]=next[5*a]; result[2*a+1]=next[5*a+4];}
             result[8]=nt[0];result[9]=nt[4];
             return true;
@@ -134,6 +137,61 @@ struct rest_cell {
         return true;
     }
 };
+}
+
+TEST_CASE("ARS limits an exchange as one conservative vector","[harry_implicit_opacity]") {
+    double const g=1.-1./std::sqrt(2.),c=(1.-g)/g;
+    REQUIRE(ars_exchange_weight(c,[](double){return true;})==c);
+    REQUIRE(ars_exchange_weight(c,[](double){return false;})<0.);
+    double const w=ars_exchange_weight(c,[](double a){return 1.-.6*a>0.;});
+    REQUIRE(w==1.);
+    REQUIRE(std::abs(g*w+ars_second_weight(g,w)-1.)<1.e-15);
+    REQUIRE(std::abs((1.-.6*w)+(2.+.6*w)-3.)<1.e-15);
+    double const interior=ars_exchange_weight(c,[](double a){return a>.2 && a<.6;});
+    REQUIRE(interior>.2);
+    REQUIRE(interior<.6);
+}
+
+TEST_CASE("Harry trial opacity and converged implicit spectrum","[.][harry_implicit_opacity]") {
+    REQUIRE(get_harry_table_mode());
+    auto e=eos::get().get_eos<leptonic_eos_4d_t>();
+    auto const& hh=harry::get_harry_device_handle();
+    for(double rho:{1.e13,1.e14,6.e14}) {
+        state s{rho*nu_constants::RHOGF,20,.1,.0005};
+        for(double ym:{.0005,.04}) {
+            s.ymu=ym;
+            auto F=rate_state(e,s,true);
+            harry_trial_opacity bins[5];
+            integrate_harry_opacity<true>(hh,F.rho_code*F.harry_density_factor,F.temp_mev,
+                F.ye,F.ymu,harry_cc_eta(F,0),harry_cc_eta(F,2),F.mass_scale,nullptr,bins);
+            for(double mean:{5.,40.,110.,260.}) {
+                double means[5]={mean,mean,mean,mean,mean};
+                auto direct=ordinary(F,means);
+                for(int a=0;a<5;++a) {
+                    double ka,kn,ks,slope,lo,hi;
+                    REQUIRE(bins[a].average(mean,ka,kn,ks,&slope));
+                    auto const& r=direct.out[a];
+                    REQUIRE(std::abs(ka-r.kappa_a)<=2.e-12*std::abs(r.kappa_a));
+                    REQUIRE(std::abs(kn-r.kappa_n)<=2.e-12*std::abs(r.kappa_n));
+                    REQUIRE(std::abs(ks-r.kappa_s)<=2.e-12*std::abs(r.kappa_s));
+                    double const h=1.e-5;
+                    REQUIRE(bins[a].average(mean/(1-h),ka,lo,ks));
+                    REQUIRE(bins[a].average(mean/(1+h),ka,hi,ks));
+                    REQUIRE(std::abs(((1+h)*hi-(1-h)*lo)/(2*h)-slope)<=1.e-6*(kn+std::abs(slope)));
+                }
+            }
+        }
+        e.betaeq_ye_ymu__rho_temp(s.rho,s.T,s.ye,s.ymu);
+        moments10 u{},v{},rhs{};
+        for(int a=0;a<5;++a) {u[2*a]=1.e-16;u[2*a+1]=1.e-14;}
+        rest_cell cell{e,s,u,internal_energy(e,s)};
+        double const h=.01;
+        REQUIRE(cell.eval(u,u,u,h,v,nullptr,true));
+        // Independently interpolate and average at the accepted spectrum.
+        REQUIRE(cell.eval(v,u,v,0,rhs));
+        for(int a=0;a<10;++a)
+            REQUIRE(std::abs(v[a]-u[a]-h*rhs[a])<1.e-7*(std::abs(v[a])+s.rho*1.e-5));
+    }
 }
 
 TEST_CASE("Hot beta equilibrium source time reference","[.][harry_time_reference]") {
