@@ -193,6 +193,7 @@ namespace grace {
 #cmakedefine GRACE_HAVE_BNS_NURATES
 // Spectral pair kernels + muon decay kernel (pair_treatment equilibrium/evolved).
 #cmakedefine GRACE_M1_PAIR_KERNELS
+#define GRACE_PAIR_MAX_ORDER @GRACE_PAIR_MAX_ORDER@
 #if defined(GRACE_M1_PAIR_KERNELS) && (GRACE_M1_NU_SPECIES < 3 || !defined(GRACE_HAVE_BNS_NURATES))
 #error "GRACE_M1_PAIR_KERNELS needs >= 3 neutrino species and the bns_nurates submodule; reconfigure with CMake."
 #endif

@@ -37,6 +37,7 @@
 #ifndef GRACE_PHYSICS_EAS_KINDS_HH
 #define GRACE_PHYSICS_EAS_KINDS_HH
 
+#include <grace_config.h>
 #include <grace/config/config_parser.hh>
 #include <grace/errors/error.hh>
 
@@ -489,7 +490,8 @@ inline int get_pair_quadrature_order()
 {
     int n=16;
     try { n=get_param<int>("m1","eas","pair_quadrature_order"); } catch(...) {}
-    if(n<8 || n>32) ERROR("pair_quadrature_order must be between 8 and 32");
+    if(n<8 || n>GRACE_PAIR_MAX_ORDER)
+        ERROR("pair_quadrature_order must be at least 8 and fit GRACE_PAIR_MAX_ORDER. Rebuild with GRACE_PAIR_MAX_ORDER=32 for larger grids.");
     return n;
 }
 
@@ -508,6 +510,11 @@ inline void log_implicit_opacity()
 
 // Validate the build, EOS and table on both fresh starts and restarts.
 inline void check_m1_setup() {
+#ifdef GRACE_M1_PAIR_KERNELS
+    // Validate before allocating any fixed-size quadrature workspaces.
+    int const order=get_pair_quadrature_order();
+    GRACE_INFO("Pair grid capacity = {}, requested outer order = {}",GRACE_PAIR_MAX_ORDER,order);
+#endif
     if(get_harry_table_mode()) {
 #if GRACE_M1_NU_SPECIES != 5 || !defined(GRACE_M1_PAIR_KERNELS)
         ERROR("Harry tables require five-species M1 and GRACE_M1_PAIR_KERNELS=ON");

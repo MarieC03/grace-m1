@@ -22,7 +22,9 @@ GRACE_HOST_DEVICE inline double harry_cc_eta(fugacity_state const& F,int s) {
 // Grey FD closure: use measured mean energy with the chosen chemical-potential
 // closure. Emission uses matter thermodynamics, never the radiation temperature.
 // Integrals share quadrature; continuum FD normalizers preserve the LTE target.
-template<bool cache>
+// A split solve needs only its own species. Store the selected interval
+// contiguously so the tau launch needs just one spectrum and no CC reads.
+template<bool cache, int first=0, int end=5>
 GRACE_HOST_DEVICE inline nu_rates_all_out integrate_harry_opacity(
         harry::device_handle const& h,double rho,double T,double ye,double ymu,
         double eta_e,double eta_mu,double mass_scale,double const* eps_rad,
@@ -35,16 +37,18 @@ GRACE_HOST_DEVICE inline nu_rates_all_out integrate_harry_opacity(
     bool const scatter=!h.scattering.below(0,lrho) && !h.scattering.below(1,lT);
     harry::tensor::stencil es_stencil;
     if(scatter) es_stencil=h.scattering.locate(xs);
-    for(int s=0;s<5;++s) {
+    static_assert(first>=0 && first<end && end<=5);
+    static_assert(cache || (first==0 && end==5));
+    for(int s=first;s<end;++s) {
         double const eta=(s%2?-1.:1.)*(s<2?eta_e:s<4?eta_mu:0.);
         auto const moments=harry_fd_moments(eta);
         if constexpr(cache) {
             if(h.n_groups>harry_trial_opacity::capacity) Kokkos::abort("Harry trial spectrum too large");
-            trial[s].count=h.n_groups;
-            trial[s].eta=eta;
-            trial[s].T=T;
-            trial[s].mean_unit=nu_constants::mp_MeV;
-            trial[s].fd=moments;
+            trial[s-first].count=h.n_groups;
+            trial[s-first].eta=eta;
+            trial[s-first].T=T;
+            trial[s-first].mean_unit=nu_constants::mp_MeV;
+            trial[s-first].fd=moments;
         }
         double Tnu=T;
         if(eps_rad && eps_rad[s]>0) Tnu=eps_rad[s]*moments.f2/moments.f3;
@@ -83,9 +87,9 @@ GRACE_HOST_DEVICE inline nu_rates_all_out integrate_harry_opacity(
                 if(s==4) ks=.5*(ks+Kokkos::exp(h.scattering.interpolate(5*h.n_groups+i,es_stencil)));
             }
             if constexpr(cache) {
-                trial[s].energy[i]=e;
-                trial[s].absorption[i]=kappa_to_code(w*a,mass_scale);
-                trial[s].scattering[i]=kappa_to_code(w*ks,mass_scale);
+                trial[s-first].energy[i]=e;
+                trial[s-first].absorption[i]=kappa_to_code(w*a,mass_scale);
+                trial[s-first].scattering[i]=kappa_to_code(w*ks,mass_scale);
                 continue;
             }
             J0+=w*j; J1+=w*e*j; A0+=w*a*f; A1+=w*e*a*f; S1+=w*e*ks*f;

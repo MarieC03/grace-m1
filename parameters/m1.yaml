@@ -211,7 +211,9 @@ m1:
       default: 16
       description: >
         Nodes per energy dimension of the spectral pair kernels
-        (GRACE_M1_PAIR_KERNELS builds). Check convergence with 24 and 32,
+          (GRACE_M1_PAIR_KERNELS builds). The compiled GRACE_PAIR_MAX_ORDER
+          bounds this setting and the size of Harry's table grid. Use the
+          full build to check convergence with 24 and 32,
         especially for degeneracy or the plasmon threshold.
 
     pair_trace_iterations:

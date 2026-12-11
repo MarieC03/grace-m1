@@ -43,7 +43,11 @@ path is bitwise unchanged by their presence.
 
 `imex232` (production: HOT-TOV, head-on): explicit(γ) → implicit(γ) → explicit(1−δ) → implicit(γ) →
 explicit(γ, last). Every stage ends with an auxiliaries pass; the implicit ones only when M1 is active.
-So a step performs **five full auxiliaries + EAS passes** (3 explicit, 2 implicit) — see 12.B.1.
+An active step performs **five auxiliaries and EAS passes** (3 explicit, 2 implicit).
+With evolved pairs and `tau_policy: none`, the two passes immediately before
+collisions omit the pair transport calculation. The three states used by fluxes
+need fresh transport opacities. Local optical-depth iteration can also require
+transport opacities in the intermediate passes.
 `imex222` is cheaper but its explicit part is RK2: Z4c is unstable at cfl 0.25 on the finest level
 (use cfl ≤ 0.15, or imex232) [OK, measured].
 
@@ -77,11 +81,33 @@ So a step performs **five full auxiliaries + EAS passes** (3 explicit, 2 implici
 ### 2.3 Implicit substep (`advance_implicit_substep`, `evolve.cpp:1993`)
 
 1. new := old.
-2. Only with `pair_treatment: evolved`: launch `m1_pair_sources` (small tiles, one spectral kernel built
-   per cell and launch): species (νμ, ν̄μ) as a coupled pair solve `compute_pair_implicit_update<2,3>`
-   (or, with `muon_decay`, the four-species `compute_leptonic_implicit_update`), then the symmetrised
-   kernel for the τ aggregate `<4,4,2>`; 3 species: `<2,2,4>`. Failures go to the `[PAIR_FAILURE]` buffer
-   (`check_pair_failures`).
+2. With evolved pairs the `pair_solve` region advances collisions. The coupled
+   Harry table path launches `m1_pair_solve_emu` and `m1_pair_solve_tau` in
+   order. Each reads only its own trial opacity spectra. Both use the same
+   incoming state and finish before the shared matter update. Other modes use
+   `m1_pair_solve`, retaining analytic kernel sharing, lagged and single-pass
+   options. The separate `pair_eas` profiling region (`compute_eas_with_pairs`)
+   prepares rates for the current state and never advances the collision step.
+   A host wait in a failure-buffer read can include the preceding asynchronous
+   kernel. Use device timings to attribute that interval.
+
+   For Harry's 16-group tables on a GPU, configure with
+   `-DGRACE_M1_PAIR_KERNELS=ON -DGRACE_PAIR_MAX_ORDER=16`. This sizes per-thread
+   arrays, preserving every table bin and the independent inner decay order.
+   The default capacity of 32 retains higher-order studies. Oversized inputs
+   are rejected. Disable both analytic CPU kernel caches for a GPU run.
+   Compare private memory of the **launched** kernels after each compiler
+   change. The generic fallback is still compiled. Scratch allocation depends
+   on the device and runtime.
+
+   Newton reuses the full residual at the accepted line-search point. The
+   block Jacobian takes its base collision integrals from that same evaluation.
+   Only Jacobian probes use the linear response. The final conservation
+   projection and full residual check remain in place. Failure diagnostics
+   come from the original solve. CPU builds with `GRACE_LEPTON_PROFILE` report
+   Jacobian counts for active decay cells, separating interior and ghost work.
+   Ghosts are needed by the first implicit stage because the next explicit
+   flux consumes its reconstructed state without an intervening ghost fill.
 3. `m1_implicit_sources`: per species not handled above, `compute_implicit_update<s>` — Newton on
    (E, F_i) with the lagged matter state and the stage's rates (section 6); then, if backreaction is
    enabled and t ≥ t_start, `add_backreaction` (section 7), which with decay active dispatches to

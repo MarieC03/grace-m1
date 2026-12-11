@@ -46,13 +46,20 @@ template<int N, bool radiation_moments=false, class Function, class Prepare, cla
 KOKKOS_INLINE_FUNCTION bool newton_blocks(Function const& fun, Prepare const& prepare,
     Probe const& probe, double (&x)[N], double& norm,newton_diagnostic* trace=nullptr,int iteration_limit=60) {
     if(trace) *trace={};
+    double r[N];
     for(int it=0;it<iteration_limit;++it) {
         if(trace) { trace->iteration=it;trace->stage=1; }
-        double r[N], a[N][N], d[N];
-        if(!fun(x,r)) return false;
+        double a[N][N], d[N];
+        // The last accepted line-search call evaluated the full residual at
+        // exactly x. It also left the trial spectra at that same point for
+        // prepare(). Never carry a Jacobian probe or a rejected trial forward.
+        if(it==0 && !fun(x,r)) return false;
         norm=0;
         for(int i=0;i<N;++i) norm=Kokkos::fmax(norm,Kokkos::fabs(r[i]));
         if(norm<newton_target*residual_scale(x)) { if(trace)trace->stage=0;return true; }
+        #ifdef GRACE_LEPTON_PROFILE
+        ++source_profile::cell_jacobians;
+        #endif
         prepare();
         for(int j=0;j<N;++j) {
             if(trace) {trace->stage=2;trace->column=j;}
@@ -104,7 +111,10 @@ KOKKOS_INLINE_FUNCTION bool newton_blocks(Function const& fun, Prepare const& pr
             for(int i=0;i<N;++i) xp[i]=x[i]+t*d[i];
             if(!fun(xp,rp)) continue;
             for(int i=0;i<N;++i) np=Kokkos::fmax(np,Kokkos::fabs(rp[i]));
-            if(np<norm) { for(int i=0;i<N;++i) x[i]=xp[i]; ok=true; break; }
+            if(np<norm) {
+                for(int i=0;i<N;++i) { x[i]=xp[i]; r[i]=rp[i]; }
+                ok=true; break;
+            }
         }
         // A stalled line search below the acceptance tolerance is convergence to the roundoff floor.
         if(!ok) {
@@ -119,7 +129,6 @@ KOKKOS_INLINE_FUNCTION bool newton_blocks(Function const& fun, Prepare const& pr
     // The acceptance tolerance is unchanged, and callers still project and
     // recheck reaction conservation before accepting the physical update.
     if(trace)trace->stage=5;
-    double r[N];
     if(!fun(x,r)) return false;
     norm=0;
     for(int i=0;i<N;++i) {

@@ -114,7 +114,11 @@ KOKKOS_INLINE_FUNCTION bool leptonic_implicit_update(
             }
             for(int v=0;v<5;++v) source[b+v]=trial[s].ordinary[v];
         }
-        auto const add=[&](sources const& ps,int a,int b) {
+        auto const add=[&](sources const& ps,int a,int b,int block) {
+            // The next Jacobian uses this exact residual state. Keep its
+            // integrals in the existing block and never overwrite them with
+            // finite-difference probes. Grey decay probes use the full rate.
+            if(block_jacobian && !probing) blocks[block].base=ps;
             for(int side=0;side<2;++side) {
                 int const s=side==0?a:b;
                 auto const& cl=trial[s];
@@ -127,13 +131,13 @@ KOKKOS_INLINE_FUNCTION bool leptonic_implicit_update(
             }
         };
         if(thermal_active) add(probing?blocks[0].evaluate(thermal.g,trial[2].f,trial[3].f)
-                                      :evaluate(thermal,trial[2].f,trial[3].f),2,3);
+                                      :evaluate(thermal,trial[2].f,trial[3].f),2,3,0);
         if(electron) add(probing?blocks[3].evaluate(thermal.g,trial[0].f,trial[1].f)
-                                      :evaluate(*electron,trial[0].f,trial[1].f),0,1);
+                                      :evaluate(*electron,trial[0].f,trial[1].f),0,1,3);
         add(probing && !decay.grey?blocks[1].evaluate(thermal.g,trial[2].f,trial[1].f)
-                   :evaluate_decay(decay,0,trial[2].f,trial[1].f,trial[2].shape,trial[1].shape),2,1);
+                   :evaluate_decay(decay,0,trial[2].f,trial[1].f,trial[2].shape,trial[1].shape),2,1,1);
         add(probing && !decay.grey?blocks[2].evaluate(thermal.g,trial[3].f,trial[0].f)
-                   :evaluate_decay(decay,1,trial[3].f,trial[0].f,trial[3].shape,trial[0].shape),3,0);
+                   :evaluate_decay(decay,1,trial[3].f,trial[0].f,trial[3].shape,trial[0].shape),3,0,2);
         return true;
     };
     auto const fun=[&](double const* xx,double* r) {
@@ -150,18 +154,17 @@ KOKKOS_INLINE_FUNCTION bool leptonic_implicit_update(
         #ifdef GRACE_LEPTON_PROFILE
         source_profile::block_builds.fetch_add(1,std::memory_order_relaxed);
         #endif
-        if(thermal_active) blocks[0].init(thermal.g,trial[2].f,trial[3].f,
-            evaluate(thermal,trial[2].f,trial[3].f),[&](int i,int j,double& p,double& a) {
+        if(thermal_active) blocks[0].prepare_derivatives(thermal.g,trial[2].f,trial[3].f,
+            [&](int i,int j,double& p,double& a) {
                 a=thermal.a[i][j]; p=a*thermal.boltz[i]*thermal.boltz[j];
             });
-        if(electron) blocks[3].init(thermal.g,trial[0].f,trial[1].f,
-            evaluate(*electron,trial[0].f,trial[1].f),[&](int i,int j,double& p,double& a) {
+        if(electron) blocks[3].prepare_derivatives(thermal.g,trial[0].f,trial[1].f,
+            [&](int i,int j,double& p,double& a) {
                 a=electron->a[i][j]; p=a*electron->boltz[i]*electron->boltz[j];
             });
         for(int c=0;!decay.grey && c<2;++c) {
             int const a=c==0?2:3,b=c==0?1:0;
-            blocks[c+1].init(thermal.g,trial[a].f,trial[b].f,
-                evaluate_decay(decay,c,trial[a].f,trial[b].f,trial[a].shape,trial[b].shape),
+            blocks[c+1].prepare_derivatives(thermal.g,trial[a].f,trial[b].f,
                 [&](int i,int j,double& p,double& a) { decay.rates(c,i,j,p,a); });
         }
     };

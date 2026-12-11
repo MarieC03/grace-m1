@@ -51,6 +51,36 @@ int main(int argc,char** argv) {
 }
 namespace {
 struct state { double rho,T,ye,ymu; };
+TEST_CASE("Separate Harry launches reproduce all five trial spectra", "[.][harry_split_opacity]") {
+    auto h=harry::get_harry_device_handle();
+    REQUIRE(h.n_groups>0);
+    REQUIRE(h.n_groups<=harry_trial_opacity::capacity);
+    static_assert(harry_trial_opacity::capacity==pairs::max_order);
+    // Keep this test off the production launch path. It intentionally holds
+    // both representations at once to check the species offsets and tau ES.
+    Kokkos::View<int> mismatch("split opacity mismatches");
+    Kokkos::parallel_for("compare Harry spectra",1,KOKKOS_LAMBDA(int) {
+        harry_trial_opacity all[5],emu[4],tau;
+        double const rho=1.e14*nu_constants::RHOGF;
+        integrate_harry_opacity<true>(h,rho,20.,.1,.02,3.,-2.,1.,nullptr,all);
+        integrate_harry_opacity<true,0,4>(h,rho,20.,.1,.02,3.,-2.,1.,nullptr,emu);
+        integrate_harry_opacity<true,4,5>(h,rho,20.,.1,.02,0.,0.,1.,nullptr,&tau);
+        int bad=0;
+        for(int s=0;s<5;++s) {
+            auto const& a=all[s];
+            auto const& b=s<4?emu[s]:tau;
+            bad+=a.count!=b.count || a.eta!=b.eta || a.T!=b.T || a.mean_unit!=b.mean_unit;
+            bad+=a.fd.f2!=b.fd.f2 || a.fd.f3!=b.fd.f3;
+            for(int i=0;i<h.n_groups;++i)
+                bad+=a.energy[i]!=b.energy[i] || a.absorption[i]!=b.absorption[i] ||
+                     a.scattering[i]!=b.scattering[i];
+        }
+        mismatch()=bad;
+    });
+    int bad=-1;
+    Kokkos::deep_copy(bad,mismatch);
+    REQUIRE(bad==0);
+}
 TEST_CASE("Loaded provider survives an unavailable rate file until teardown", "[.][provider_lifetime]") {
     auto& config=config_parser::get();
     REQUIRE(get_param<std::string>("m1","eas","weakhub_format")=="auto");

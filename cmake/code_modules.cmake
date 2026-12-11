@@ -84,8 +84,13 @@ endif()
 # rates do not need them, and they add 12 aux slots per cell plus the pinned
 # bns_nurates submodule.  Checked against the species count below.
 option(GRACE_M1_PAIR_KERNELS "Spectral pair kernels and muon decay kernel (pair_treatment equilibrium/evolved)" OFF)
+set(GRACE_PAIR_MAX_ORDER "32" CACHE STRING "Outer pair grid capacity per thread (16 for compact Harry GPU builds, 32 for full quadrature studies)")
+set_property(CACHE GRACE_PAIR_MAX_ORDER PROPERTY STRINGS 16 32)
+if(NOT GRACE_PAIR_MAX_ORDER MATCHES "^(16|32)$")
+    message(FATAL_ERROR "GRACE_PAIR_MAX_ORDER must be 16 or 32")
+endif()
 if(GRACE_M1_PAIR_KERNELS)
-    message(STATUS "M1 spectral pair kernels enabled.")
+    message(STATUS "M1 spectral pair kernels enabled, outer grid capacity ${GRACE_PAIR_MAX_ORDER}")
 endif()
 
 # GRACE_ENABLE_M1 is fully DERIVED from the flags above -- any neutrino

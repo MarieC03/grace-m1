@@ -774,7 +774,7 @@ struct m1_equations_system_t
     // sa==sb describes a charge-symmetric aggregate; multiplicity counts
     // physical helicity species (2 for tau+antitau, 4 for the 3-species NUX).
     // prebuilt: a kernel built once for the launch (see evolve.cpp); otherwise one is built here.
-    template<int sa, int sb, int multiplicity=1>
+    template<int sa, int sb, int multiplicity=1, bool table_only=false>
     KOKKOS_INLINE_FUNCTION void compute_pair_implicit_update(
         int q, VEC(int i,int j,int k), scalar_array_t<GRACE_NSPACEDIM> const idx,
         var_array_t state_new, double dt, double dtfact, int order,
@@ -806,7 +806,7 @@ struct m1_equations_system_t
         read(std::integral_constant<int,sa>{},0); read(std::integral_constant<int,sb>{},1);
         pairs::material const mat=pair_material(q,VEC(i,j,k));
         double scale=mat.T;
-        for(int s=0;!prebuilt && s<2;++s) {
+        for(int s=0;!table_only && !prebuilt && s<2;++s) {
             m1_closure_t cl{p[s],metric}; cl.update_closure(0);
             if(old[5*s+4]>0) {
                 double const mean=cl.J*cl.Gamma/old[5*s+4]*pairs::number_unit/pairs::energy_unit;
@@ -825,7 +825,7 @@ struct m1_equations_system_t
             pair_failures.save(r);
         };
         if(!kernel) {
-            if(!(harry_table.n_groups?pairs::init_harry_thermal(local,harry_table,harry_guo,mat,{bool(bits&1),bool(bits&2),bool(bits&4)},sa,sa==sb):pairs::init_thermal_kernel(local,mat,{bool(bits&1),bool(bits&2),bool(bits&4)},order,scale,sa==sb,&diag,nullptr,thermal_cache))) {
+            if(!((table_only || harry_table.n_groups)?pairs::init_harry_thermal(local,harry_table,harry_guo,mat,{bool(bits&1),bool(bits&2),bool(bits&4)},sa,sa==sb):pairs::init_thermal_kernel(local,mat,{bool(bits&1),bool(bits&2),bool(bits&4)},order,scale,sa==sb,&diag,nullptr,thermal_cache))) {
                 fail();
                 return;
             }
@@ -851,6 +851,9 @@ struct m1_equations_system_t
     #endif
 
     #if GRACE_M1_NU_SPECIES >= 5 && defined(GRACE_M1_PAIR_KERNELS)
+    // The host selects table_only for the coupled Harry network. Its GPU
+    // launch never needs analytic quadrature or either approximate solver.
+    template<bool table_only=false>
     KOKKOS_INLINE_FUNCTION void compute_leptonic_implicit_update(
         int q,VEC(int i,int j,int k),scalar_array_t<GRACE_NSPACEDIM> const idx,
         var_array_t state_new,double dt,double dtfact,int order,int decay_order,
@@ -858,12 +861,12 @@ struct m1_equations_system_t
         bool decay_cache=false,bool thermal_cache=false,bool block_jacobian=false,bool grey_decay=0,
         harry_trial_opacity const* opacity=nullptr) const {
         if(!(int(this->_aux(VEC(i,j,k),PAIR_ACTIVE_,q))&8)) {   // no decay in this cell
-            if(harry_table.n_groups) compute_pair_implicit_update<0,1>(q,VEC(i,j,k),idx,state_new,dt,dtfact,order,nullptr,false,opacity);
+            if(table_only || harry_table.n_groups) compute_pair_implicit_update<0,1,1,table_only>(q,VEC(i,j,k),idx,state_new,dt,dtfact,order,nullptr,false,opacity);
             else {
             compute_implicit_update<0>(q,VEC(i,j,k),idx,state_new,dt,dtfact);
             compute_implicit_update<1>(q,VEC(i,j,k),idx,state_new,dt,dtfact);
             }
-            compute_pair_implicit_update<2,3>(q,VEC(i,j,k),idx,state_new,dt,dtfact,order,prebuilt,thermal_cache,opacity?opacity+2:nullptr);
+            compute_pair_implicit_update<2,3,1,table_only>(q,VEC(i,j,k),idx,state_new,dt,dtfact,order,prebuilt,thermal_cache,opacity?opacity+2:nullptr);
             return;
         }
         metric_array_t metric; FILL_METRIC_ARRAY(metric,this->_state,q,VEC(i,j,k));
@@ -883,7 +886,7 @@ struct m1_equations_system_t
         read(std::integral_constant<int,2>{}); read(std::integral_constant<int,3>{});
         pairs::material const mat=pair_material(q,VEC(i,j,k));
         double scale=Kokkos::fmax(mat.T,pairs::muon_mass/3);
-        for(int s=0;!prebuilt && s<4;++s) if(old[5*s+4]>0) {
+        for(int s=0;!table_only && !prebuilt && s<4;++s) if(old[5*s+4]>0) {
             m1_closure_t cl{p[s],metric}; cl.update_closure(0);
             double const mean=cl.J*cl.Gamma/old[5*s+4]*pairs::number_unit/pairs::energy_unit;
             scale=Kokkos::fmax(scale,Kokkos::sqrt(mat.T*mean/3));
@@ -892,14 +895,14 @@ struct m1_equations_system_t
         pairs::kernel local; pairs::decay_kernel decay;
         pairs::kernel const* thermal=prebuilt;
         if(!thermal) {
-            if(!(harry_table.n_groups?pairs::init_harry_thermal(local,harry_table,harry_guo,mat,{bool(bits&1),bool(bits&2),bool(bits&4)},2):pairs::init_thermal_kernel(local,mat,{bool(bits&1),bool(bits&2),bool(bits&4)},order,scale,false,nullptr,nullptr,thermal_cache)))
+            if(!((table_only || harry_table.n_groups)?pairs::init_harry_thermal(local,harry_table,harry_guo,mat,{bool(bits&1),bool(bits&2),bool(bits&4)},2):pairs::init_thermal_kernel(local,mat,{bool(bits&1),bool(bits&2),bool(bits&4)},order,scale,false,nullptr,nullptr,thermal_cache)))
                 Kokkos::abort("Invalid four-species leptonic kernel");
             thermal=&local;
         }
-        if(!(harry_table.n_groups && !harry_spectral_decay?pairs::init_harry_decay_kernel(decay,harry_table,mat.T,mat.mu_e,this->_aux(VEC(i,j,k),PAIR_MUMU_,q),0.5):pairs::init_decay_kernel(decay,thermal->g,mat.T,mat.mu_e,this->_aux(VEC(i,j,k),PAIR_MUMU_,q),decay_order,decay_cache,grey_decay)))
+        if(!((table_only || (harry_table.n_groups && !harry_spectral_decay))?pairs::init_harry_decay_kernel(decay,harry_table,mat.T,mat.mu_e,this->_aux(VEC(i,j,k),PAIR_MUMU_,q),0.5):pairs::init_decay_kernel(decay,thermal->g,mat.T,mat.mu_e,this->_aux(VEC(i,j,k),PAIR_MUMU_,q),decay_order,decay_cache,grey_decay)))
             Kokkos::abort("Invalid four-species leptonic kernel");
         pairs::kernel electron; pairs::kernel const* ep=nullptr;
-        if(harry_table.n_groups && bits!=0) {
+        if((table_only || harry_table.n_groups) && bits!=0) {
             if(!pairs::init_harry_thermal(electron,harry_table,harry_guo,mat,{bool(bits&1),bool(bits&2),bool(bits&4)},0)) Kokkos::abort("Invalid Harry electron pair kernel");
             ep=&electron;
         }
@@ -917,21 +920,20 @@ struct m1_equations_system_t
             read_seed(std::integral_constant<int,2>{}); read_seed(std::integral_constant<int,3>{});
         }
         double residual=0;
-        bool const solved=singlepass
+        // Capture diagnostics on the original solve. A second inlined solve
+        // reserves GPU scratch even when no cell fails.
+        pairs::leptonic_diagnostic trace;
+        bool const solved=!table_only && singlepass
             ? pairs::leptonic_singlepass_update(*thermal,decay,bits!=0,metric,p,eas,old,out,dt*dtfact,residual,have_seed?seed:nullptr,ep)
-            : lagged
+            : !table_only && lagged
             ? pairs::leptonic_lagged_update(*thermal,decay,bits!=0,metric,p,eas,old,out,dt*dtfact,residual,have_seed?seed:nullptr,nullptr,nullptr,block_jacobian,ep)
-            : pairs::leptonic_implicit_update(*thermal,decay,bits!=0,metric,p,eas,old,out,dt*dtfact,residual,have_seed?seed:nullptr,false,block_jacobian,ep,nullptr,opacity);
+            : pairs::leptonic_implicit_update(*thermal,decay,bits!=0,metric,p,eas,old,out,dt*dtfact,residual,have_seed?seed:nullptr,false,block_jacobian,ep,&trace,opacity);
         if(!solved) {
             if(!singlepass && !lagged) {
-                pairs::leptonic_diagnostic trace;
-                double ignored[20],diagnostic_residual=0;
-                pairs::leptonic_implicit_update(*thermal,decay,bits!=0,metric,p,eas,old,ignored,
-                    dt*dtfact,diagnostic_residual,have_seed?seed:nullptr,false,block_jacobian,ep,&trace,opacity);
                 Kokkos::printf("Leptonic implicit failure q=%d dt=%.17g T=%.17g phase=%d continuation=%d species=%d fit=%d Newton=%d iteration=%d n=%.17g J=%.17g residual=%.17g\n",
                     int(q),dt*dtfact,mat.T,trace.phase,trace.continuation,trace.species,
                     int(trace.reconstruction.code),trace.nonlinear.stage,trace.nonlinear.iteration,
-                    trace.reconstruction.n,trace.reconstruction.J,diagnostic_residual);
+                    trace.reconstruction.n,trace.reconstruction.J,residual);
             }
             Kokkos::abort("Coupled leptonic source solve failed: check timestep and quadrature");
         }

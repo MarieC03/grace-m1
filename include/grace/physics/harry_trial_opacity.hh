@@ -1,4 +1,5 @@
 #pragma once
+#include <grace_config.h>
 #include <Kokkos_Core.hpp>
 #include <grace/physics/harry_fd_moments.hh>
 
@@ -33,7 +34,7 @@ struct grey_temperature_response {
 // One species at fixed matter. Interpolation, detailed balance and conversion
 // to code units are independent of the radiation iterate.
 struct harry_trial_opacity {
-    static constexpr int capacity=32;
+    static constexpr int capacity=GRACE_PAIR_MAX_ORDER;
     int count=0; // zero selects the historical correction or an unchanged species
     grey_temperature_response grey;
 

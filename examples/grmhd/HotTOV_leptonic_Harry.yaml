@@ -57,7 +57,9 @@ m1:
     - neutrino_weakhub
     leptonic_block_jacobian: true
     muon_decay: true
-    muon_decay_kernel_cache: true
+    # Harry reads tabulated kernels. The two analytic CPU caches are unused.
+    # For 16-bin GPU runs configure CMake with -DGRACE_PAIR_MAX_ORDER=16.
+    muon_decay_kernel_cache: false
     muon_decay_kernel_order: 16
     muon_decay_treatment: spectral
     pair_annihilation: true
@@ -69,7 +71,7 @@ m1:
     tau_policy: none  # As in the production-grid test.
     temperature_correction: false
     temperature_correction_emission: false
-    thermal_pair_kernel_cache: true
+    thermal_pair_kernel_cache: false
     implicit_opacity: auto
     weakhub_format: harry
     weakhub_table: /mnt/raarchive/cassing/GRACE_runs/HOTTOV_5spec/ild_release_20261124/validation/data/BNSrangeSFHomuonic_350mev16bins_ESepannILD_CCnostim_noFF_20261123_Weakhub_ln.h5
@@ -173,11 +175,8 @@ IO:
   - ymu
   info_output_norm2_reductions:
   - z4c_H
-  - z4c_M
-  - z4c_Gamma
   - z4c_theta
   - z4c_Khat
-  - z4c_Bdriver
   output_extra_quantities: true
   output_use_hdf5: true
   performance_metric: both

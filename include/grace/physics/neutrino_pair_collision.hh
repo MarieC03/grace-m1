@@ -26,7 +26,7 @@
 #endif
 
 namespace grace::pairs {
-constexpr int max_order = 32;
+constexpr int max_order = GRACE_PAIR_MAX_ORDER;
 constexpr double pi = 3.14159265358979323846;
 constexpr double hc = 1.23984172e-10; // MeV cm, same convention as EAS
 constexpr double phase = 4*pi/(hc*hc*hc);
@@ -62,6 +62,7 @@ struct grid_rule {
     int n;
     double nodes[max_order], derivatives[max_order];
     KOKKOS_INLINE_FUNCTION void init(int order) {
+        if(order<1 || order>max_order) Kokkos::abort("Pair grid exceeds compiled capacity");
         n = order;
         for (int i=0; i<n; ++i) {
             double z = Kokkos::cos(pi*(i+0.75)/(n+0.5)), dp=0;
@@ -526,6 +527,12 @@ struct collision_block {
     KOKKOS_INLINE_FUNCTION void init(grid const& g, double const* f, double const* fb,
                                     sources const& value, Rates const& rates) {
         base=value;
+        prepare_derivatives(g,f,fb,rates);
+    }
+
+    template<class Rates>
+    KOKKOS_INLINE_FUNCTION void prepare_derivatives(grid const& g,double const* f,double const* fb,
+                                                    Rates const& rates) {
         for(int i=0;i<g.n;++i) {
             f0[0][i]=f[i]; f0[1][i]=fb[i];
             df[0][i]=response{}; df[1][i]=response{};

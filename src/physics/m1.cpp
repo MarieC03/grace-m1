@@ -619,13 +619,13 @@ void set_m1_eas(
             };
         #ifdef GRACE_M1_PAIR_KERNELS
         if(pair_mode!=pair_treatment_t::standard) {
-            Kokkos::Profiling::pushRegion("pair") ;
+            Kokkos::Profiling::pushRegion("pair_eas") ;
             // Small tiles: the spectral kernel scratch must not inherit the EAS launch bounds.
             MDRangePolicy<Rank<GRACE_NSPACEDIM+1>> pair_policy(
                 {VEC(0,0,0),0},{VEC(nx+2*ngz,ny+2*ngz,nz+2*ngz),nq},{VEC(4,2,2),1});
-            parallel_for(GRACE_EXECUTION_TAG("EVOL","compute_pair_eas"),pair_policy,evaluate);
+            parallel_for(GRACE_EXECUTION_TAG("EVOL","compute_eas_with_pairs"),pair_policy,evaluate);
             check_pair_failures(op.pair_failures,state,aux,"transport");
-            Kokkos::Profiling::popRegion() ;   // "pair"
+            Kokkos::Profiling::popRegion() ;   // "pair_eas"
             break ;
         }
         #else

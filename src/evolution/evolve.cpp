@@ -2484,25 +2484,71 @@ void advance_implicit_substep( double const t, double const dt, double const dtf
     // Separate small-tile launch: do not impose the ordinary 256-thread
     // source kernel's GPU launch bounds on the spectral kernel scratch space.
     if(m1_is_active() && evolved_pairs) {
-        Kokkos::Profiling::pushRegion("pair") ;
+        Kokkos::Profiling::pushRegion("pair_solve") ;
         m1_eq_system.pair_failures.allocate();
+        auto const pair_policy=MDRangePolicy<Rank<GRACE_NSPACEDIM+1>>(
+            {VEC(0,0,0),0}, {VEC(nx+2*ngz,ny+2*ngz,nz+2*ngz),nq}, {VEC(4,2,2),1});
+        #if GRACE_M1_NU_SPECIES >= 5
+        auto const stage_weight=KOKKOS_LAMBDA(int q,VEC(int i,int j,int k)) {
+            if(second_ars && i>=ngz && i<nx+ngz && j>=ngz && j<ny+ngz && k>=ngz && k<nz+ngz)
+                return double(aux(VEC(i,j,k),ARS_SECOND_WEIGHT_,q));
+            return double(dtfact);
+        };
+        // Harry supplies distinct thermal kernels for e, mu and tau. Separate
+        // launches bound per-thread scratch. Both read the same old state.
+        // Keep launch order for PAIR_RES and finish both before backreaction.
+        if(m1_eq_system.harry_table.n_groups && !m1_eq_system.harry_spectral_decay &&
+           coupled_leptons && !lagged_leptons && !singlepass_leptons && !grey_decay) {
+            parallel_for(GRACE_EXECUTION_TAG("evol","m1_pair_solve_emu"),pair_policy,
+                KOKKOS_LAMBDA(VEC(int const& i,int const& j,int const& k),int const& q) {
+                    harry_trial_opacity spectra[4];
+                    bool const iterate=opacity_mode==implicit_opacity_t::harry && m1_eq_system.pair_active(q,VEC(i,j,k));
+                    if(iterate) integrate_harry_opacity<true,0,4>(m1_eq_system.harry_table,
+                        aux(VEC(i,j,k),HARRY_RHO_,q),aux(VEC(i,j,k),TEMP_,q),
+                        aux(VEC(i,j,k),YE_,q),aux(VEC(i,j,k),YMU_,q),
+                        aux(VEC(i,j,k),HARRY_ETA_E_,q),aux(VEC(i,j,k),HARRY_ETA_MU_,q),
+                        rate_mass_scale,nullptr,spectra);
+                    #ifdef GRACE_LEPTON_PROFILE
+                    source_profile::cell_jacobians=0;
+                    #endif
+                    m1_eq_system.compute_leptonic_implicit_update<true>(q,VEC(i,j,k),_idx,new_state,
+                        dt,stage_weight(q,VEC(i,j,k)),pair_order,decay_order,nullptr,leptonic_seed,
+                        false,false,false,false,block_jacobian,false,iterate?spectra:nullptr);
+                    #ifdef GRACE_LEPTON_PROFILE
+                    if(m1_eq_system.pair_active(q,VEC(i,j,k))&8) {
+                        bool const ghost=i<ngz || i>=nx+ngz || j<ngz || j>=ny+ngz || k<ngz || k>=nz+ngz;
+                        source_profile::harry_cells[ghost].record(source_profile::cell_jacobians);
+                    }
+                    #endif
+                });
+            parallel_for(GRACE_EXECUTION_TAG("evol","m1_pair_solve_tau"),pair_policy,
+                KOKKOS_LAMBDA(VEC(int const& i,int const& j,int const& k),int const& q) {
+                    harry_trial_opacity tau;
+                    bool const iterate=opacity_mode==implicit_opacity_t::harry &&
+                                       (m1_eq_system.pair_active(q,VEC(i,j,k))&7);
+                    if(iterate) integrate_harry_opacity<true,4,5>(m1_eq_system.harry_table,
+                        aux(VEC(i,j,k),HARRY_RHO_,q),aux(VEC(i,j,k),TEMP_,q),
+                        aux(VEC(i,j,k),YE_,q),aux(VEC(i,j,k),YMU_,q),0.,0.,
+                        rate_mass_scale,nullptr,&tau);
+                    m1_eq_system.compute_pair_implicit_update<4,4,2,true>(q,VEC(i,j,k),_idx,new_state,
+                        dt,stage_weight(q,VEC(i,j,k)),pair_order,nullptr,false,iterate?&tau:nullptr);
+                });
+        } else
+        #endif
+        {
         #if GRACE_M1_NU_SPECIES >= 5
         pairs::grid_rule pair_grid_rule{};
         pair_grid_rule.init(pair_order);
         #endif
-        parallel_for(GRACE_EXECUTION_TAG("evol","m1_pair_sources"),
-            MDRangePolicy<Rank<GRACE_NSPACEDIM+1>>(
-                {VEC(0,0,0),0}, {VEC(nx+2*ngz,ny+2*ngz,nz+2*ngz),nq}, {VEC(4,2,2),1}),
+        parallel_for(GRACE_EXECUTION_TAG("evol","m1_pair_solve"),pair_policy,
             KOKKOS_LAMBDA(VEC(int const& i,int const& j,int const& k),int const& q) {
                 #if GRACE_M1_NU_SPECIES >= 5
                 // One kernel per cell and launch: the nu_mu pair (or the four-species network) and the
                 // tau aggregate share its quadrature grid; the aggregate takes the symmetrized matrix.
                 int const bits=m1_eq_system.pair_active(q,VEC(i,j,k));
-                double weight=dtfact;
+                double const weight=stage_weight(q,VEC(i,j,k));
                 harry_trial_opacity spectra[5];
                 harry_trial_opacity const* opacity=nullptr;
-                if(second_ars && i>=ngz && i<nx+ngz && j>=ngz && j<ny+ngz && k>=ngz && k<nz+ngz)
-                    weight=aux(VEC(i,j,k),ARS_SECOND_WEIGHT_,q);
                 if(opacity_mode==implicit_opacity_t::grey && bits) {
                     for(int s=0;s<5;++s) spectra[s].grey=m1_eq_system.grey_response(s,q,VEC(i,j,k));
                     // The aggregate pair solver advances one copy of each tau species.
@@ -2539,9 +2585,10 @@ void advance_implicit_substep( double const t, double const dt, double const dtf
                     aggregate.grey.scale>0.?&aggregate:nullptr);
                 #endif
             });
+        }
         check_pair_failures(m1_eq_system.pair_failures,old_state,aux,"implicit",dt*dtfact);
         trace_pair_moments(new_state,"source-after-pairs",0,dtfact);
-        Kokkos::Profiling::popRegion() ;   // "pair"
+        Kokkos::Profiling::popRegion() ;   // "pair_solve"
     }
     #endif
     #else

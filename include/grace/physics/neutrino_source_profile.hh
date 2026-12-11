@@ -18,6 +18,21 @@ inline std::atomic<unsigned long long> calls[count]{}, lagged_fallbacks{}, lagge
 inline std::atomic<unsigned long long> decay_cache_hits{},decay_cache_misses{};
 inline std::atomic<unsigned long long> thermal_cache_hits{},thermal_cache_misses{};
 inline std::atomic<unsigned long long> block_solves{},block_builds{},block_fallbacks{};
+// CPU diagnostics for the split Harry launch. Count Jacobian assemblies
+// across retries, including the full numerical fallback, per active update.
+inline thread_local unsigned cell_jacobians=0;
+struct cell_counts {
+    std::atomic<unsigned long long> active{},builds{},hist[6]{};
+    std::atomic<unsigned> peak{};
+    void record(unsigned n) {
+        active.fetch_add(1,std::memory_order_relaxed);
+        builds.fetch_add(n,std::memory_order_relaxed);
+        hist[n<3?n:n<5?3:n<9?4:5].fetch_add(1,std::memory_order_relaxed);
+        unsigned old=peak.load(std::memory_order_relaxed);
+        while(old<n && !peak.compare_exchange_weak(old,n,std::memory_order_relaxed)) {}
+    }
+};
+inline cell_counts harry_cells[2];
 inline std::atomic<unsigned long long> grey_builds{},grey_refinements{};
 struct budget {
     double v[10]{};
@@ -49,6 +64,12 @@ struct scope {
     }
 };
 inline void dump(int rank) {
+    for(int ghost=0;ghost<2;++ghost) {
+        auto& c=harry_cells[ghost];
+        std::printf("HARRY_SOLVE rank=%d ghost=%d active=%llu builds=%llu peak=%u hist_0_1_2_3to4_5to8_9plus=%llu,%llu,%llu,%llu,%llu,%llu\n",
+            rank,ghost,c.active.load(),c.builds.load(),c.peak.load(),c.hist[0].load(),c.hist[1].load(),
+            c.hist[2].load(),c.hist[3].load(),c.hist[4].load(),c.hist[5].load());
+    }
     std::printf("GREY_KERNEL rank=%d builds=%llu refinements=%llu\n",rank,grey_builds.load(),grey_refinements.load());
     std::printf("BLOCK_JACOBIAN rank=%d solves=%llu builds=%llu fallbacks=%llu\n",rank,block_solves.load(),block_builds.load(),block_fallbacks.load());
     std::printf("THERMAL_CACHE rank=%d hits=%llu misses=%llu\n",rank,thermal_cache_hits.load(),thermal_cache_misses.load());

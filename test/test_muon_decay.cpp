@@ -120,6 +120,7 @@ TEST_CASE("Shared decay cache is exact under concurrent cold misses and warm hit
 #endif
 
 TEST_CASE("Muon decay finite-mass normalization and daughter orientation", "[decay]") {
+    if(max_order<32) SKIP("Michel normalization reference requires the 32-node build");
     grid g; g.init(32,30);
     decay_kernel k; REQUIRE(k.init(g,20,-400,20,48));
     double f[max_order]={}; auto const src=evaluate_decay(k,0,f,f);
@@ -143,7 +144,7 @@ TEST_CASE("Muon decay finite-mass normalization and daughter orientation", "[dec
 }
 
 TEST_CASE("Muon decay detailed balance, charge conjugation and inverse channel", "[decay]") {
-    grid g; g.init(24,20);
+    grid g; g.init(std::min(24,max_order),20);
     decay_kernel k,cp;
     REQUIRE(k.init(g,15,70,110,24)); REQUIRE(cp.init(g,15,-70,-110,24));
     double f[max_order],b[max_order];
@@ -383,7 +384,7 @@ TEST_CASE("A previous-stage guess solves an admissible implicit state from a neg
 }
 
 TEST_CASE("Equilibrium decay EAS uses j plus absorption and has the proper fixed point", "[decay]") {
-    grid g; g.init(24,35);
+    grid g; g.init(std::min(24,max_order),35);
     decay_kernel k; REQUIRE(k.init(g,20,50,90,24));
     for(int charge=0;charge<2;++charge) {
         double const eta[2]={charge==0?1.7:-1.7,charge==0?0.3:-0.3};
@@ -610,6 +611,7 @@ TEST_CASE("Vacuum decay can accompany either thermal pair kernel without selecti
 // non-degenerate state: muons at rest with Michel energies vs the finite-mass thermal kernel
 // (time dilation ~3T/2m and the thermal boost of the energies are the expected differences).
 TEST_CASE("Vacuum decay sink agrees with the spectral decay kernel in dilute matter", "[decay][vacuum]") {
+    if(max_order<32) SKIP("Dilute decay reference requires the 32-node build");
     double const T=5.0, mu_e=1.0, mu_mu=90.0;
     grid g; g.init(32,40.0);
     decay_kernel k; REQUIRE(k.init(g,T,mu_e,mu_mu,32));
@@ -1061,6 +1063,24 @@ TEST_CASE("Harry kernel adapter uses log storage and reversible ILD balance", "[
     auto off=evaluate(low,f,fb);REQUIRE(off.number>0);
     for(int side=0;side<2;++side)
         REQUIRE_THAT(off.emission_n[side]-off.loss_n[side],WithinRel(off.number,1e-13));
+}
+
+TEST_CASE("Newton reuses only the accepted full residual and its trial state", "[decay][solver]") {
+    double x[1]={0.1},norm=0,last=-1;
+    int evaluations=0,preparations=0,rejected=0;
+    auto full=[&](double const* u,double* r) {
+        ++evaluations;
+        last=u[0];
+        if(last>2) { ++rejected;return false; }
+        r[0]=last*last-1;
+        return true;
+    };
+    auto prepare=[&]() { REQUIRE(last==x[0]); ++preparations; };
+    auto probe=[](double const* u,double* r) {r[0]=u[0]*u[0]-1;return true;};
+    REQUIRE(newton_blocks<1>(full,prepare,probe,x,norm));
+    REQUIRE(rejected>0);
+    REQUIRE(evaluations==1+preparations+rejected);
+    REQUIRE(std::abs(x[0]-1)<1.e-9);
 }
 
 TEST_CASE("Newton iteration cap applies the existing final residual acceptance", "[decay][solver]") {

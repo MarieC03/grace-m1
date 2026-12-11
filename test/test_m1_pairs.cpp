@@ -191,6 +191,7 @@ TEST_CASE("Hunter moments exceed the pair quadrature support", "[pairs][diagnost
     // rank 2, iteration 0, q=80, (28,23,15), from the 2026-10-01 crash.
     double const n=3.71514358939047201e27,J=4.07411727181158377e34;
     for(int order:{16,24,32}) {
+        if(order>max_order) continue;
         grid g; g.init(order,2.79366770784541222e3);
         REQUIRE(J/n>g.e[order-1]);
         diagnostic d; double f[max_order];
@@ -203,6 +204,7 @@ TEST_CASE("Hunter moments exceed the pair quadrature support", "[pairs][diagnost
 }
 
 TEST_CASE("Pair quadrature and moment reconstruction", "[pairs]") {
+    if(max_order<32) SKIP("Continuum quadrature accuracy requires the 32-node build");
     grid g; g.init(32,10);
     double f[max_order],r[max_order],n,J;
     fd(g,10,0,f,n,J);
@@ -221,7 +223,7 @@ TEST_CASE("Pair quadrature and moment reconstruction", "[pairs]") {
 
 TEST_CASE("Blocked kernels obey detailed balance and kernel orientation", "[pairs]") {
     for(channels c: {channels{true,false,false},channels{false,true,false},channels{false,false,true}}) {
-        kernel k; REQUIRE(k.init(matter,c,24,10));
+        kernel k; REQUIRE(k.init(matter,c,std::min(24,max_order),10));
         double f[max_order],b[max_order],n,J,nb,Jb;
         fd(k.g,10,2,f,n,J); fd(k.g,10,-2,b,nb,Jb);
         auto const s=evaluate(k,f,b);
@@ -254,10 +256,11 @@ TEST_CASE("Kernel build equals the per-element reference bitwise", "[pairs][kern
     auto const rnd=[&]{ s^=s<<13; s^=s>>7; s^=s<<17; return double(s>>11)/9007199254740992.0; };
     auto const logu=[&](double lo,double hi){ return lo*std::pow(hi/lo,rnd()); };
     long checked=0, built=0;
-    for(int trial=0;trial<40;++trial) {
+    // Keep the same minimum number of checked matrix entries in compact builds.
+    for(int trial=0;trial<(max_order==16?160:40);++trial) {
         material m{logu(0.1,50),logu(0.01,300),logu(1e27,3e38),0,0};
         m.yn=0.1+0.8*rnd(); m.yp=(1-m.yn)*rnd();
-        int const order=8+8*(trial%4);
+        int const order=8+8*(trial%(max_order/8));
         double const scale=m.T*logu(1,400);
         for(int ch=1;ch<8;++ch) {
             channels const c{bool(ch&1),bool(ch&2),bool(ch&4)};
@@ -417,7 +420,7 @@ TEST_CASE("Kernel-integrated thermal emissivities against GRACE's analytic fits"
         channels const ch[3]={{true,false,false},{false,true,false},{false,false,true}};
         double const fitq[3]={fit_ee.Q[NUX]/per_species,fit_nn.Q[NUX]/per_species,fit_pl.Q[NUX]/per_species};
         for(int c=0;c<3;++c) {
-            kernel k; REQUIRE(k.init(m,ch[c],32,T));
+            kernel k; REQUIRE(k.init(m,ch[c],max_order,T));
             lte_rates r; REQUIRE(lte_pair_rates(k.g,T,0,0,[&](double const* f,double const* fb){ return evaluate(k,f,fb); },r));
             q[c]=0.5*(r.emission[0]+r.emission[1]); ratio[c]=q[c]/fitq[c];
         }
@@ -443,7 +446,7 @@ namespace {
 // B1: one head-on state (rho, T, Ye) with eta_e from charge neutrality; kernel / fit of the per-species emissivity
 // (q) and of the LTE opacity (k: Q/B for the fit, loss/J over c for the kernel) for the three thermal channels.
 struct fit_record { double rho, T, ye, eta_e, q[3], k[3]; };
-std::vector<fit_record> fits_vs_kernel_grid() {
+std::vector<fit_record> fits_vs_kernel_grid(int order=max_order) {
     mock_eos_t eos; tau_policy_analytic_density tau;
     channels const ch[3]={{true,false,false},{false,true,false},{false,false,true}};
     std::vector<fit_record> out;
@@ -465,7 +468,7 @@ std::vector<fit_record> fits_vs_kernel_grid() {
             double const q_fit=fit.Q[NUX]/4.0;
             #endif
             double const k_fit=q_fit/black_body_energy(1.0,T,0.0);
-            kernel k; REQUIRE(k.init(m,ch[c],32,T));
+            kernel k; REQUIRE(k.init(m,ch[c],order,T));
             lte_rates r; REQUIRE(lte_pair_rates(k.g,T,0,0,[&](double const* f,double const* fb){ return evaluate(k,f,fb); },r));
             rec.q[c]=0.5*(r.emission[0]+r.emission[1])/q_fit;
             rec.k[c]=0.5*(r.kappa_E[0]+r.kappa_E[1])/nu_constants::clight/k_fit;
@@ -480,8 +483,8 @@ std::vector<fit_record> fits_vs_kernel_grid() {
 // Pairs are a fit of the same Bruenn-type rate and agree; the brems fit sits above HR98 and the plasmon model below
 // the transverse constant-mass kernel, by the documented factors.  Kirchhoff and the kernel agree on what kappa
 // means at LTE, so the opacity ratio equals the emissivity ratio.  The 20 % band is the hidden case below.
-TEST_CASE("Grey thermal fits against the kernel LTE rates over the head-on grid", "[pairs][physics][fits]") {
-    auto const recs=fits_vs_kernel_grid();
+static void check_fit_grid(int order) {
+    auto const recs=fits_vs_kernel_grid(order);
     double lo[3]={1e300,1e300,1e300}, hi[3]={0,0,0};
     std::printf("\n  B1 kernel/fit at eta_nu = 0: emissivity (opacity)\n  %7s %5s %5s %6s | %-16s | %-16s | %-16s\n",
                 "rho","T","Ye","eta_e","e+e- pairs","NN brems","plasmon");
@@ -497,12 +500,32 @@ TEST_CASE("Grey thermal fits against the kernel LTE rates over the head-on grid"
     }
     std::printf("  kernel/fit over the grid: pairs %.3f..%.3f, brems %.3f..%.3f, plasmon %.3f..%.3f\n",
                 lo[0],hi[0],lo[1],hi[1],lo[2],hi[2]);
+    // Both builds run the same 16-node analytic grid. This regression records
+    // the known under-resolution of the analytic pair fit at that order.
+    // Harry's tabulated kernels use a different energy grid.
+    if(order==16) {
+        double const lower[]={.436,.375,.669},upper[]={1.217,.955,1.128};
+        for(int c=0;c<3;++c) {
+            REQUIRE(std::abs(lo[c]-lower[c])<.001);
+            REQUIRE(std::abs(hi[c]-upper[c])<.001);
+        }
+        return;
+    }
     // Measured 31 Oct 2026: pairs 0.93..1.08 (0.958 wherever the electrons are non-degenerate), brems 0.38..0.96
     // (the fit is 1.05..2.7x above HR98, worst at T = 5 MeV and 1e14 g/cc, within 5 % at 40 MeV), plasmon 0.71..1.13.
     // Bands with margin; tighten when a fit is replaced (the strict 20 % band is the hidden case).
     REQUIRE(lo[0]>0.85);  REQUIRE(hi[0]<1.15);
     REQUIRE(lo[1]>0.30);  REQUIRE(hi[1]<1.05);
     REQUIRE(lo[2]>0.60);  REQUIRE(hi[2]<1.25);
+}
+
+TEST_CASE("Analytic thermal rates at 16 nodes agree across workspace sizes", "[pairs][physics][fits]") {
+    check_fit_grid(16);
+}
+
+TEST_CASE("Grey thermal fits against the kernel LTE rates over the head-on grid", "[pairs][physics][fits]") {
+    if(max_order<32) SKIP("The analytic fit comparison requires the 32-node build");
+    check_fit_grid(32);
 }
 
 TEST_CASE("Grey thermal fits within 20 % of the kernel LTE rates", "[.][fits-strict]") {
@@ -525,7 +548,7 @@ TEST_CASE("Pair fit at the clamped muon fugacity: own-species blocking sits in Q
         double const rho=st.first, T=st.second, ye=0.1, eta_e=electron_eta(rho,ye,T), mu_e=eta_e*T;
         eos.mu_e=mu_e; eos.mu_mu=0; eos.mu_p=0; eos.mu_n=0; eos.Xn=1-ye; eos.Xp=ye; eos.Xa=0; eos.Xh=0;
         material const m{T,mu_e,rho/nu_constants::mnuc_cgs,1-ye,ye};
-        kernel k; REQUIRE(k.init(m,{true,false,false},32,T));
+        kernel k; REQUIRE(k.init(m,{true,false,false},max_order,T));
         auto const eval=[&](double const* f,double const* fb){ return evaluate(k,f,fb); };
         double const mean_over_T=0.5*(fermi::FDR<4,3>::get(eta_e)+fermi::FDR<4,3>::get(-eta_e));   // the fit's <E>/T
         auto const fit_at=[&](double eta,rates_accum& fit,fugacity_state& F) {
@@ -570,7 +593,7 @@ TEST_CASE("Kernel pair production at listed states for the spectral-table compar
     double T,eta; double zero[max_order]={};
     while(in>>T>>eta) {
         material const m{T,eta*T,1e30,0.5,0.5};
-        kernel k; REQUIRE(k.init(m,{true,false,false},32,T));
+        kernel k; REQUIRE(k.init(m,{true,false,false},max_order,T));
         auto const sh=evaluate(k,zero,zero);
         kernel ke=k;   // electron-flavour couplings on the same grid
         for(int i=0;i<k.g.n;++i) for(int j=0;j<k.g.n;++j) {
@@ -580,7 +603,7 @@ TEST_CASE("Kernel pair production at listed states for the spectral-table compar
             ke.a[i][j]=std::max(0.0,r)*1e-21;
         }
         auto const se=evaluate(ke,zero,zero);
-        kernel kp; REQUIRE(kp.init(m,{false,false,true},32,T));   // her transverse plasmon model, heavy coupling
+        kernel kp; REQUIRE(kp.init(m,{false,false,true},max_order,T));   // her transverse plasmon model, heavy coupling
         auto const sp=evaluate(kp,zero,zero);
         std::printf("%.6f %.6f %.6e %.6e %.6e %.6e %.6e %.6e\n",T,eta,sh.emission_n[0],sh.emission[0],
                     se.emission_n[0],se.emission[0],sp.emission_n[0],sp.emission[0]);
@@ -598,7 +621,7 @@ TEST_CASE("Kernel muon-decay production at listed states for the spectral-table 
     std::printf("# T eta_e eta_mu | mu- decay: R_numu Q_numu R_anue Q_anue | mu+ decay: R_anumu Q_anumu R_nue Q_nue\n");
     double T,eta_e,eta_mu; double zero[max_order]={};
     while(in>>T>>eta_e>>eta_mu) {
-        grid g; g.init(32,T);
+        grid g; g.init(max_order,T);
         decay_kernel k; REQUIRE(k.init(g,T,eta_e*T,eta_mu*T,24));
         auto const s0=evaluate_decay(k,0,zero,zero), s1=evaluate_decay(k,1,zero,zero);
         std::printf("%.6f %.6f %.6f %.6e %.6e %.6e %.6e %.6e %.6e %.6e %.6e\n",T,eta_e,eta_mu,
@@ -612,7 +635,7 @@ TEST_CASE("Kernel muon-decay production at listed states for the spectral-table 
 // with small steps.  Pair-only relaxation of a hot box from vacuum to LTE, and from a hot non-thermal spectrum.
 TEST_CASE("Two-moment pair relaxation against the spectral reference", "[pairs][physics][closure]") {
     material const m{10,20,6e37,0.8,0.2};
-    kernel k; REQUIRE(k.init(m,{true,true,false},32,10));
+    kernel k; REQUIRE(k.init(m,{true,true,false},max_order,10));
     metric_array_t metric({1,0,0,1,0,1},{0,0,0},1);
     int const n=k.g.n;
     auto const moments=[&](double const* f,double& nn,double& J) { nn=J=0; for(int i=0;i<n;++i) { nn+=k.g.w[i]*f[i]; J+=k.g.w[i]*k.g.e[i]*f[i]; } };
@@ -658,7 +681,7 @@ TEST_CASE("Two-moment pair relaxation against the spectral reference", "[pairs][
 }
 
 TEST_CASE("Transverse plasmon event rate agrees with thermal photon decay", "[pairs]") {
-    kernel k; REQUIRE(k.init(matter,{false,false,true},32,10));
+    kernel k; REQUIRE(k.init(matter,{false,false,true},max_order,10));
     double f[max_order]={}; auto const s=evaluate(k,f,f);
     constexpr double alpha=1/137.035999084,gf=1.1663787e-11,hbar=6.582119569e-22;
     constexpr double cv=-0.5+2*0.2325;
@@ -713,7 +736,7 @@ TEST_CASE("Weak vacuum emission retains its physical energy and number", "[pairs
 }
 
 TEST_CASE("Pairs emit into vacuum and preserve moving-fluid LTE", "[pairs]") {
-    kernel k; REQUIRE(k.init(matter,{true,true,false},24,10));
+    kernel k; REQUIRE(k.init(matter,{true,true,false},std::min(24,max_order),10));
     metric_array_t metric({1,0,0,1,0,1},{0,0,0},0.7);
     m1_prims_array_t base[2]{}; m1_eas_array_t eas[2]{};
     double old[10]={},out[10],res;
