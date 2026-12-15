@@ -92,7 +92,7 @@
 
 namespace grace{
 
-#if GRACE_METRIC_EVOL == GRACE_METRIC_EVOL_COWLING
+#if GRACE_METRIC_EVOL == GRACE_METRIC_EVOL_COWLING && defined (GRACE_ENABLE_RESISTIVE)
 // self similar current sheet ID
 // This is the Tenes2026 v2 current sheet setup.
 template<typename eos_t>
@@ -198,7 +198,7 @@ static void set_grmhd_inital_data_self_similar_cs(const double& rho_fl)
                     state(VEC(i,j,k),KZZ_,q) = 0 ;
                 } );
 }
-#endif // GRACE_METRIC_EVOL == GRACE_METRIC_EVOL_COWLING
+#endif // GRACE_METRIC_EVOL == GRACE_METRIC_EVOL_COWLING && defined (GRACE_ENABLE_RESISTIVE)
 
 // current sheet ID, separate from rest. Hardcodes flat ADM
 // (alpha=1, beta=0, gamma=delta, K=0) directly into the cell-center state
@@ -806,12 +806,12 @@ void set_grmhd_initial_data() {
               "an adm_to_z4c conversion under evolved metric).") ;
         #endif
     } else if (id_type == "self_similar_current_sheet") {
-        #if GRACE_METRIC_EVOL == GRACE_METRIC_EVOL_COWLING
+        #if GRACE_METRIC_EVOL == GRACE_METRIC_EVOL_COWLING && defined (GRACE_ENABLE_RESISTIVE)
         const double rho_fl = get_param<double>("grmhd","atmosphere","rho_fl") ;
         set_grmhd_inital_data_self_similar_cs<eos_t>(rho_fl);
         #else
         ERROR("self_similar_current_sheet id is only supported under GRACE_METRIC_EVOL=COWLING "
-              "(it hardcodes flat ADM directly into GXX_/.../KZZ_ slots; would need "
+              "together with GRACE_ENABLE_RESISTIVE (uses resistive params and it hardcodes flat ADM directly into GXX_/.../KZZ_ slots; would need "
               "an adm_to_z4c conversion under evolved metric).") ;
         #endif
     } else {
