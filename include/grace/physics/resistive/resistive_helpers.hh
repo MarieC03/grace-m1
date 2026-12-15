@@ -177,7 +177,14 @@ compute_sqrtgF_from_aux(const metric_array_t& gdd, const std::array<double, 4>& 
 
     const double W = Kokkos::sqrt(gdd.square_vec(zvec_u) + 1);
 
-    const double wd[4] = {-gdd.alp(), zvec_d[0] / W, zvec_d[1] / W, zvec_d[2] / W};
+    const std::array<double, 3> vu = {zvec_u[0] / W, zvec_u[1] / W, zvec_u[2] / W};
+
+    const std::array<double, 3> beta_u = {gdd.beta(0), gdd.beta(1), gdd.beta(2)};
+    const std::array<double, 3> beta_d = gdd.lower(beta_u);
+
+    const double vd_0 = gdd.contract_vec_covec(vu, beta_d);
+
+    const double wd[4] = {-gdd.alp() + vd_0, zvec_d[0] / W, zvec_d[1] / W, zvec_d[2] / W};
 
     resistive_get_sqrtgF(gdd.alp(), Bd.data(), wd, sqrtgF);
 }
@@ -240,9 +247,9 @@ compute_emf_correction_term(const var_array_t& state, const var_array_t& aux,
     const std::array<double, 3> beta = {gdd.beta(0), gdd.beta(1), gdd.beta(2)};
     const std::array<double, 4> uu = {
         W / alp, 
-        -beta[0] * W + zvec_u[0], 
-        -beta[1] * W + zvec_u[1], 
-        -beta[2] * W + zvec_u[2]};
+        -beta[0] * W / alp + zvec_u[0], 
+        -beta[1] * W / alp + zvec_u[1], 
+        -beta[2] * W / alp + zvec_u[2]};
     const std::array<double, 4> ud = gdd.lower_4vec(uu);
     const std::array<double, 4> nd = {-alp, 0, 0, 0};
 
