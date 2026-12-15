@@ -26,12 +26,6 @@ if(NOT GRACE_METRIC_EVOL MATCHES "^(COWLING|Z4)$")
 endif()
 message(STATUS "Metric evolution: ${GRACE_METRIC_EVOL}")
 
-# Resistivity (REGIME correction).
-# Only implemented for Cowling.
-if(GRACE_ENABLE_RESISTIVE AND NOT GRACE_METRIC_EVOL STREQUAL "COWLING")
-    message(FATAL_ERROR "Resistivity is only implemented for Cowling.")
-endif()
-
 # FD truncation orders (compile-time).
 #
 # GRACE_Z4C_DER_ORDER controls the truncation order of every Z4c RHS
