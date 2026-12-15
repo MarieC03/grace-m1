@@ -2310,17 +2310,17 @@ void advance_substep( double const t, double const dt, double const dtfact
     apply_fofc_correction<eos_t>(t,dt,dtfact,new_state,old_state,new_stag_state,old_stag_state) ;
     //**************************************************************************************************/
 #endif
-    auto flux_context = reflux_fill_flux_buffers() ;
-    //**************************************************************************************************/
-    auto emf_context = reflux_fill_emf_buffers() ;
-    //**************************************************************************************************/
-    reflux_correct_fluxes(flux_context) ;
-    //**************************************************************************************************/
 #ifdef GRACE_ENABLE_RESISTIVE
     compute_sqrtgF(old_state);
     //**************************************************************************************************/
     apply_resistive_emf_correction(old_state);
 #endif
+    //**************************************************************************************************/
+    auto flux_context = reflux_fill_flux_buffers() ;
+    //**************************************************************************************************/
+    auto emf_context = reflux_fill_emf_buffers() ;
+    //**************************************************************************************************/
+    reflux_correct_fluxes(flux_context) ;
     //**************************************************************************************************/
     // Mass-conservation diagnostic: integrate the DENS face flux over the
     // outer (non-periodic) domain boundary using the SAME (corrected) flux
