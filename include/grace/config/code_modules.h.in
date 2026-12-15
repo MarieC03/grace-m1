@@ -49,7 +49,7 @@ const std::vector< std::string > code_modules {
     #ifdef GRACE_ENABLE_M1
     , "m1"
     #endif 
-    #ifdef GRACE_ENABLE_RESISTIVE
+    #if GRACE_RESISTIVE_MODE != GRACE_RESISTIVE_MODE_OFF
     , "resistive"
     #endif
     , "eos"
@@ -83,7 +83,7 @@ const std::vector< std::string > code_modules_default_configs {
      #ifdef GRACE_ENABLE_M1
      , "${CMAKE_SOURCE_DIR}/parameters/m1.yaml"
      #endif
-     #ifdef GRACE_ENABLE_RESISTIVE
+    #if GRACE_RESISTIVE_MODE != GRACE_RESISTIVE_MODE_OFF
      , "${CMAKE_SOURCE_DIR}/parameters/resistive.yaml"
      #endif
      , "${CMAKE_SOURCE_DIR}/parameters/eos.yaml"

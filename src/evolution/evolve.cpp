@@ -82,7 +82,7 @@
 #include <grace/particles/particles_module.hh>
 #endif
 
-#ifdef GRACE_ENABLE_RESISTIVE
+#if GRACE_RESISTIVE_MODE != GRACE_RESISTIVE_MODE_OFF
 #include <grace/physics/resistive/resistive_helpers.hh>
 #include <grace/physics/resistive/resistive_subexpressions.hh>
 #endif
@@ -1715,7 +1715,7 @@ void compute_emfs(
     //**************************************************************************************************/
 }
 #endif
-#ifdef GRACE_ENABLE_RESISTIVE
+#if GRACE_RESISTIVE_MODE == GRACE_RESISTIVE_MODE_REGIME
 static void compute_sqrtgF(const var_array_t& state)
 {
     using namespace Kokkos ;
@@ -1843,7 +1843,7 @@ static void apply_resistive_emf_correction(const var_array_t& state)
         emf(VEC(i,j,k), idir, q) += corr;
     });
 }
-#endif // GRACE_ENABLE_RESISTIVE
+#endif // GRACE_RESISTIVE_MODE == GRACE_RESISTIVE_MODE_REGIME
 template< typename eos_t >
 void add_fluxes_and_source_terms(
     double const t, double const dt, double const dtfact
@@ -2310,11 +2310,11 @@ void advance_substep( double const t, double const dt, double const dtfact
     apply_fofc_correction<eos_t>(t,dt,dtfact,new_state,old_state,new_stag_state,old_stag_state) ;
     //**************************************************************************************************/
 #endif
-#ifdef GRACE_ENABLE_RESISTIVE
+#if GRACE_RESISTIVE_MODE == GRACE_RESISTIVE_MODE_REGIME
     compute_sqrtgF(old_state);
     //**************************************************************************************************/
     apply_resistive_emf_correction(old_state);
-#endif
+#endif // GRACE_RESISTIVE_MODE == GRACE_RESISTIVE_MODE_REGIME
     //**************************************************************************************************/
     auto flux_context = reflux_fill_flux_buffers() ;
     //**************************************************************************************************/

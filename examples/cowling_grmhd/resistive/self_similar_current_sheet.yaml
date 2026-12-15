@@ -1,7 +1,7 @@
 # Self-similar resistive current sheet (Miravet-Tenes et al. 2026, Sec. IV A,
 # arXiv:2609.12998v2).  
 # REQUIRES:
-#   - build: -DGRACE_METRIC_EVOL=COWLING -DGRACE_ENABLE_RESISTIVE=ON
+#   - build: -DGRACE_METRIC_EVOL=COWLING -DGRACE_RESISTIVE_MODE=REGIME
 #            (GRACE_EMF_SCHEME=GS, the default)
 #   - id_type "self_similar_current_sheet" (new initial data, Eqs. 47/50):
 #       rho = 1, P = 5000, v = 0, Bx = Bz = 0,

@@ -196,10 +196,24 @@ if( GRACE_ENABLE_FUKA )
     message(STATUS "FUKA module enabled.")
 endif()
 
-# Resistivity (REGIME correction for now).
-option(GRACE_ENABLE_RESISTIVE "Enable REGIME correction for resistive effects" OFF)
-# Currently only considering GS.
-if(GRACE_ENABLE_RESISTIVE AND NOT GRACE_EMF_SCHEME STREQUAL "GS")
+# Resistivity
+set(GRACE_RESISTIVE_MODE "OFF" CACHE STRING
+    "Resistivity (OFF|REGIME|IMEX)")
+set_property(CACHE GRACE_RESISTIVE_MODE PROPERTY STRINGS OFF REGIME IMEX)
+if(NOT GRACE_RESISTIVE_MODE MATCHES "^(OFF|REGIME|IMEX)$")
     message(FATAL_ERROR
-        "Resistivity is only implemented for GS.")
+        "GRACE_RESISTIVE_MODE=${GRACE_RESISTIVE_MODE} is not one of OFF, REGIME or IMEX.")
+endif()
+message(STATUS "Resistivity: ${GRACE_RESISTIVE_MODE}")
+# Only considering GS.
+if(GRACE_RESISTIVE_MODE MATCHES "^(REGIME|IMEX)$" AND NOT GRACE_EMF_SCHEME STREQUAL "GS")
+    message(FATAL_ERROR
+        "Resistivity is only implemented for GS (GRACE_EMF_SCHEME=GS).")
+endif()
+# Legacy guard
+if(GRACE_ENABLE_RESISTIVE)
+    message(FATAL_ERROR
+        "Legacy flag defined (GRACE_ENABLE_RESISTIVE). "
+        "Enable resistivity by setting "
+        "GRACE_RESISTIVE_MODE to one of OFF, REGIME or IMEX.")
 endif()

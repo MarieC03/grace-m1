@@ -1,7 +1,8 @@
 resistive:
   type: schema
   description: >
-    REGIME resistive correction as given in Tenes2026 v2.
+    Resistivity profile as given in Tenes2026 v2 (eq. 46). Only available if GRACE is built
+    with GRACE_RESISTIVE_MODE=REGIME or IMEX (IMEX is under active development).
   res_0:
     type: double
     range: "[0,*)"
@@ -17,13 +18,13 @@ resistive:
   rho_th:
     type: double
     range: "(0,*)"
-    default: 1.e11
+    default: 1.619e-7
     description: >
-      Critical transition density. 
+      Critical transition density in code units (the default corresponds to 1e11 g/cm^3).
       Tenes2026 (v2) calls it rho_c in eq. 46 but in fig. 4 it's already called rho_th instead.
   lambda:
     type: double
     range: "(0,*)"
     default: 0.75
     description: >
-      Logaritmic width for the resistivity profile.
+      Logarithmic width for the resistivity profile.

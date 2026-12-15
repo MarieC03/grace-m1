@@ -154,12 +154,12 @@ variable_list_impl_t::variable_list_impl_t()
                    , VEC( nx + 1 + 2*ngz,ny + 1 + 2*ngz,nz + 1 + 2*ngz)
                    , GRACE_NSPACEDIM
                    , nq ) ;
-    #ifdef GRACE_ENABLE_RESISTIVE
+    #if GRACE_RESISTIVE_MODE == GRACE_RESISTIVE_MODE_REGIME
     Kokkos::realloc( _sqrtgF
                    , VEC( nx + 2*ngz,ny + 2*ngz,nz + 2*ngz)
                    , GRACE_NSPACEDIM * 6
                    , nq ) ;
-    #endif
+    #endif // GRACE_RESISTIVE_MODE == GRACE_RESISTIVE_MODE_REGIME
     #ifdef GRACE_ENABLE_FOFC
     /* FOFC face/edge tag views, (i,j,k,dir,q).  Set atomically (OR) in
      * flag_fofc_cells and swept directly by apply_fofc_correction.  */
@@ -257,12 +257,12 @@ void variable_list_impl_t::resize_aux_staging_and_flux_buffers(int nq_new)
                    , VEC( nx + 1 + 2*ngz,ny + 1 + 2*ngz,nz + 1 + 2*ngz)
                    , GRACE_NSPACEDIM
                    , nq_new ) ;
-    #ifdef GRACE_ENABLE_RESISTIVE
+    #if GRACE_RESISTIVE_MODE == GRACE_RESISTIVE_MODE_REGIME
     Kokkos::realloc( _sqrtgF
                    , VEC( nx + 2*ngz,ny + 2*ngz,nz + 2*ngz)
                    , GRACE_NSPACEDIM * 6 
                    , nq_new ) ;
-    #endif
+    #endif // GRACE_RESISTIVE_MODE == GRACE_RESISTIVE_MODE_REGIME
     #ifdef GRACE_ENABLE_FOFC
     /* FOFC compacted index lists: worst case is every interior cell in every
      * quadrant flagged.  Per-substep population is atomic in flag_fofc_cells,

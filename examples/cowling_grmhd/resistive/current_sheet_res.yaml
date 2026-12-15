@@ -1,4 +1,4 @@
-# Test the current sheet with GRACE_ENABLE_RESISTIVE=ON.
+# Test the current sheet with GRACE_RESISTIVE_MODE=REGIME.
 # Fill in resistive params because defaults result in IMHD.
 # 64 cells / block 
 # 4 trees along y -> 256 cells 

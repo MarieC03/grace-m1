@@ -4,7 +4,7 @@
 # res_0 = 1e-2 (they probably mean peak resistivity)
 # res_f = 0
 # REQUIRES:
-#   - build: -DGRACE_METRIC_EVOL=COWLING -DGRACE_ENABLE_RESISTIVE=ON
+#   - build: -DGRACE_METRIC_EVOL=COWLING -DGRACE_RESISTIVE_MODE=REGIME
 #            (GRACE_EMF_SCHEME=GS, the default)
 name: "grace"
 

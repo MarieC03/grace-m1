@@ -375,6 +375,11 @@ without grepping the header.
 - ``getecarray()`` / ``getefarray()`` — cell-centred and
   face-staggered electric field (only present under the GS EMF
   scheme; conditional on ``GRACE_EMF_SCHEME``).
+- ``getsqrtgFarray()`` — the six independent components of the
+  densitized field tensor ``sqrt(-g) F^{mu nu}`` at cell edges, for
+  each of the three edge directions (18 components in total).
+  Consumed by the REGIME correction to the EMFs (only present when
+  ``GRACE_RESISTIVE_MODE == GRACE_RESISTIVE_MODE_REGIME``).
 
 **FOFC scratch**
 

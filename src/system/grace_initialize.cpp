@@ -66,7 +66,7 @@
 #ifdef GRACE_ENABLE_PARTICLES
 #include <grace/particles/particles_module.hh>
 #endif
-#ifdef GRACE_ENABLE_RESISTIVE
+#if GRACE_RESISTIVE_MODE != GRACE_RESISTIVE_MODE_OFF
 #include <grace/physics/resistive/resistive_helpers.hh>
 #endif
 
@@ -273,12 +273,12 @@ void initialize(int& argc, char* argv[])
     grace::check_m1_setup() ;
     #endif
 
-    #ifdef GRACE_ENABLE_RESISTIVE
+    #if GRACE_RESISTIVE_MODE != GRACE_RESISTIVE_MODE_OFF
     auto const rp = grace::get_resistive_params();
     if (rp.res_0 == 0.0) {
-        ERROR("GRACE_ENABLE_RESISTIVE=ON but resistive.res_0 = 0: "
+        ERROR("GRACE_RESISTIVE_MODE is not OFF but resistive.res_0 = 0: "
               "peak resistivity is zero. Set the resistive parameters or "
-              "rebuild with GRACE_ENABLE_RESISTIVE=OFF.") ;
+              "rebuild with GRACE_RESISTIVE_MODE=OFF.") ;
     }
     #endif
 

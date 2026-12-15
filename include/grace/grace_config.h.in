@@ -191,7 +191,10 @@ namespace grace {
 #define GRACE_N_M1_AUX  5
 #endif
 
-#cmakedefine GRACE_ENABLE_RESISTIVE
+#define GRACE_RESISTIVE_MODE_OFF    0
+#define GRACE_RESISTIVE_MODE_REGIME 1
+#define GRACE_RESISTIVE_MODE_IMEX   2
+#define GRACE_RESISTIVE_MODE GRACE_RESISTIVE_MODE_@GRACE_RESISTIVE_MODE@
 
 //=====================================================================
 // 8. Numeric constants

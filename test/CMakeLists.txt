@@ -241,7 +241,7 @@ if(GRACE_M1_NU_SPECIES EQUAL 5)
 endif()
 endif()
 
-if ( GRACE_ENABLE_RESISTIVE )
+if ( NOT GRACE_RESISTIVE_MODE STREQUAL "OFF" )
     # edge_interp_2
     add_grace_test(resistive_helpers_test test_resistive_helpers.cpp)
     add_test(NAME resistive_helpers_test COMMAND mpirun -n 1 ./resistive_helpers_test --grace-parfile ./configs/resistive.yaml)

@@ -240,6 +240,9 @@ These are *string-valued* selectors. Each picks one flavour of a compile-time sc
    * - GRACE_EMF_SCHEME
      - ``GS`` | ``UCT`` (default ``GS``)
      - CT EMF reconstruction scheme. ``GS`` is the Gardiner-Stone EMF reconstructed in-kernel from face fluxes during the directional flux sweep. ``UCT`` is upwind constrained transport with edge EMFs computed in a separate pass.
+   * - GRACE_RESISTIVE_MODE
+     - ``OFF`` | ``REGIME`` | ``IMEX`` (default ``OFF``)
+     - Treatment of resistive effects. ``OFF`` is ideal MHD. ``REGIME`` adds the REGIME correction to the EMF. ``IMEX`` is under active development: it compiles the shared resistive infrastructure, but does not apply any resistivity yet. Both require ``GRACE_EMF_SCHEME=GS``; any other combination stops at configure time with an error.
    * - GRACE_RECONSTRUCTION
      - ``WENOZ`` | ``MC2`` | ``MINMOD`` | ``DONOR_CELL`` (default ``WENOZ``)
      - Spatial reconstruction class for face-centred primitives. ``WENOZ`` is 5th-order WENO-Z (production default). ``MC2`` and ``MINMOD`` are 2nd-order slope-limited. ``DONOR_CELL`` is 1st-order piecewise-constant (intended for debugging).
@@ -322,11 +325,6 @@ Optional physics modules
    * - GRACE_ENABLE_PARTICLES
      - Boolean
      - Build the GRACE particle subsystem (tracers; future MC / PIC).
-   * - GRACE_ENABLE_RESISTIVE
-     - Boolean
-     - Enable the REGIME correction for resistive effects (default ``OFF``).
-       Only implemented for ``GRACE_EMF_SCHEME=GS``; any other combination stops at configure time
-       with an error.
    * - GRACE_FREEZE_HYDRO
      - Boolean
      - Freeze hydrodynamics evolution (debug / metric-only runs).
