@@ -84,7 +84,7 @@
 
 #if GRACE_RESISTIVE_MODE != GRACE_RESISTIVE_MODE_OFF
 #include <grace/physics/resistive/resistive_helpers.hh>
-#include <grace/physics/resistive/resistive_subexpressions.hh>
+#include <grace/physics/resistive/resistive_regime_subexpressions.hh>
 #endif
 
 #include <string>

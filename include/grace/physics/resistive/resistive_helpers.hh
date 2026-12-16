@@ -39,7 +39,7 @@
 #include <array>
 #include <grace_config.h>
 #include <grace/config/config_parser.hh>
-#include <grace/physics/resistive/resistive_subexpressions.hh>
+#include <grace/physics/resistive/resistive_regime_subexpressions.hh>
 /**
  * @brief Resistive parameters
  *

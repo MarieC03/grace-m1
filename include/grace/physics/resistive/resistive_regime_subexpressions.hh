@@ -4,8 +4,8 @@
 /*  sqrtgF index map: 0:F^{0x} 1:F^{0y} 2:F^{0z} 3:F^{xy} 4:F^{xz} 5:F^{yz}  */
 /*  dsqrtgF_dx[c + 6*j] = d_j sqrtgF[c]                                      */
 /****************************************************************************/
-#ifndef GRACE_RESISTIVE_SUBEXPR_HH
-#define GRACE_RESISTIVE_SUBEXPR_HH
+#ifndef GRACE_REGIME_SUBEXPR_HH
+#define GRACE_REGIME_SUBEXPR_HH
 
 #include <Kokkos_Core.hpp>
 static void KOKKOS_INLINE_FUNCTION
@@ -62,4 +62,4 @@ resistive_get_E1(
 	(*E1u)[3] = uu[3]*x5 + x4*x6;
 }
 
-#endif
+#endif // GRACE_REGIME_SUBEXPR_HH
